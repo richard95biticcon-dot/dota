@@ -61,8 +61,8 @@ export class Gfx {
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.5, 400);
     this.time = { value: 0 };
     // fog of war texture (shared uniform)
-    this.fowCanvas = document.createElement('canvas'); this.fowCanvas.width = this.fowCanvas.height = 128;
-    this.fowCtx = this.fowCanvas.getContext('2d'); this.fowCtx.fillStyle = '#fff'; this.fowCtx.fillRect(0, 0, 128, 128);
+    this.fowCanvas = document.createElement('canvas'); this.fowCanvas.width = this.fowCanvas.height = 256;
+    this.fowCtx = this.fowCanvas.getContext('2d'); this.fowCtx.fillStyle = '#fff'; this.fowCtx.fillRect(0, 0, 256, 256);
     this.fowTex = new THREE.CanvasTexture(this.fowCanvas); this.fowTex.flipY = false; this.fowTex.minFilter = this.fowTex.magFilter = THREE.LinearFilter; this.fowTex.generateMipmaps = false;
     this.fow = { value: this.fowTex };
     // lights
@@ -217,14 +217,28 @@ export class Gfx {
   aimSun(tx, tz) {
     this.sun.target.position.set(tx, 0, tz); this.sun.position.set(tx - 38, 70, tz + 30); this.sun.target.updateMatrixWorld();
   }
+  // Fog of war: every allied unit lights the area it can really see. Sight rays stop at trees and at higher ground,
+  // so forests cast shadows and you cannot look up onto a plateau. Flying units light a full circle.
   updateFow(units, team, world) {
-    const g = this.fowCtx, k = 128 / M;
-    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+    const g = this.fowCtx, N = this.fowCanvas.width, k = N / M, map = world.map;
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
     g.globalCompositeOperation = 'lighter';
     for (const u of units) {
       if (u.dead || u.team !== team) continue;
-      const r = world.visionOf(u) * k, x = u.x * k, y = u.y * k, gr = g.createRadialGradient(x, y, r * 0.55, x, y, r);
-      gr.addColorStop(0, '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill();
+      const range = world.visionOf(u), r = range * k, x = u.x * k, y = u.y * k, gr = g.createRadialGradient(x, y, r * 0.6, x, y, r);
+      gr.addColorStop(0, '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.beginPath();
+      if (world.flies(u)) g.arc(x, y, r, 0, 6.3);
+      else {
+        let poly = u.isBuilding ? u.fowPoly : null;
+        if (!poly) {
+          const n = u.isHero || u.isBuilding || u.kind === 'ward' ? 48 : 20, e0 = map.elevAt(u.x, u.y); poly = new Float32Array(n);
+          for (let i = 0; i < n; i++) poly[i] = map.visRay(u.x, u.y, (i / n) * 6.2832, range, e0);
+          if (u.isBuilding) u.fowPoly = poly;
+        }
+        for (let i = 0, n = poly.length; i < n; i++) { const a = (i / n) * 6.2832, d = poly[i] * k; i ? g.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d) : g.moveTo(x + Math.cos(a) * d, y + Math.sin(a) * d); }
+        g.closePath();
+      }
+      g.fill();
     }
     this.fowTex.needsUpdate = true;
   }

@@ -31,6 +31,9 @@ export const UNITS = {
   // --- summons ---
   s_skeleton: U({ kind: 'summon', name: 'Buried Legionnaire', hp: 420, armor: 2, dmg: [30, 36], bat: 1.25, range: 110, ms: 340, gold: [14, 18], xp: 18, radius: 28, model: 'skeleton' }),
   s_treant: U({ kind: 'summon', name: 'Sproutling', hp: 480, armor: 3, dmg: [24, 30], bat: 1.4, range: 110, ms: 310, gold: [16, 20], xp: 20, radius: 30, model: 'treant' }),
+  ward_observer: U({ kind: 'ward', name: 'Watcher Totem', hp: 100, dmg: [0, 0], bat: 1, range: 0, ms: 0, vision: 1600, acquire: 0, radius: 18, gold: [80, 80], xp: 0, model: 'ward_obs', invisible: true }),
+  ward_sentry: U({ kind: 'ward', name: 'Seer Totem', hp: 100, dmg: [0, 0], bat: 1, range: 0, ms: 0, vision: 200, truesight: 950, acquire: 0, radius: 18, gold: [30, 30], xp: 0, model: 'ward_sentry', invisible: true }),
+  courier: U({ kind: 'courier', name: 'Courier', hp: 90, dmg: [0, 0], bat: 1, range: 0, ms: 400, turnRate: 14, vision: 350, acquire: 0, radius: 20, gold: [0, 0], xp: 0, model: 'courier', flying: true }),
   s_turret: U({ kind: 'summon', name: 'Sentry Turret', hp: 350, armor: 6, mr: 0.3, dmg: [34, 40], bat: 0.9, attackPoint: 0.2, range: 650, projSpeed: 1300, ms: 0, gold: [24, 30], xp: 24, radius: 36, acquire: 650, model: 'turret' }),
 };
 for (const k in UNITS) UNITS[k].id = k;
@@ -48,4 +51,5 @@ export const RUNES = {
   arcane: { name: 'Rune of the Arcane', color: 0xdd66ff, mod: { id: 'rune_arcane', stats: { cdr: 0.3, spell_amp: 0.15 }, duration: 45 } },
   shroud: { name: 'Rune of the Shroud', color: 0x9999cc, mod: { id: 'rune_shroud', flags: ['invis'], stats: { ms_pct: 0.1 }, duration: 35 } },
 };
-export const BOSS_BUFF = { id: 'riftmaw_blessing', name: "Riftmaw's Blessing", stats: { dmg: 40, hp_regen: 14, armor: 4 }, duration: 180 };
+// the hero who lands the killing blow on the river boss gets one extra life
+export const BOSS_REWARD = { id: 'second_life', name: "Riftmaw's Heart", flags: ['aegis'], dispel: 'none' };

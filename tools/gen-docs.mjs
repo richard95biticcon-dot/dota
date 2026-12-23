@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { C, armorMult, respawnTime } from '../src/data/constants.js';
 import { HEROES } from '../src/data/heroes.js';
 import { ITEMS, ITEM_BY_ID } from '../src/data/items.js';
-import { UNITS, CAMPS, RUNES, BOSS_BUFF } from '../src/data/units.js';
+import { UNITS, CAMPS, RUNES, BOSS_REWARD } from '../src/data/units.js';
 
 const L = [], p = (...a) => L.push(...a), tbl = (head, rows) => { p('| ' + head.join(' | ') + ' |', '|' + head.map(() => '---').join('|') + '|', ...rows.map(r => '| ' + r.join(' | ') + ' |'), ''); };
 const arr = v => (Array.isArray(v) ? v.join(' / ') : v ?? '—');
@@ -33,6 +33,29 @@ tbl(['Rule', 'Value'], [
   ['Hero attack damage vs structures', `× ${C.HERO_BUILDING_DMG}`],
   ['Cleave radius', C.CLEAVE_RADIUS],
   ['Default cast point', `${C.DEFAULT_CAST_POINT}s (per-ability overrides below)`],
+  ['Backswing', `after an attack: hero backswing ÷ (attack speed ÷ 100); after a spell: ${C.CAST_BACKSWING}s. The unit does nothing until it ends — any new direct order cancels it (animation cancelling)`],
+  ['Order queue', 'shift-queued orders run after the current action, its backswing and earlier queued orders (max 16)'],
+  ['Chance effects', 'crits, on-hit procs and evasion use a pseudo-random distribution: the real chance starts below the listed value and rises with each failure; the long-run rate equals the listed value'],
+  ['Uphill miss', `${C.UPHILL_MISS * 100}% for ranged attacks aimed at a unit on higher ground (true random; structures are never missed)`],
+  ['Status resistance', `shortens enemy debuff durations, capped at ${C.STATUS_RES_MAX * 100}%`],
+  ['Dispels', 'basic: slows, roots, silences, damage over time · strong: also stuns, hexes, sleeps'],
+  ['Disjoint', 'teleporting removes every tracking projectile already in flight toward the unit'],
+]);
+p('## 1b. Laning, vision and logistics rules', '');
+tbl(['Rule', 'Value'], [
+  ['Deny', `heroes may attack allied creeps below ${C.DENY_HP_PCT * 100}% health (towers below ${C.TOWER_DENY_HP_PCT * 100}%); enemies get ${C.DENY_XP_FACTOR * 100}% XP, denier gets ${C.DENY_GOLD_FACTOR * 100}% of the bounty`],
+  ['Creep aggro', `starting an attack on an enemy hero within ${C.CREEP_AGGRO_RANGE} of enemy lane creeps makes them attack you for ${C.CREEP_AGGRO_DURATION}s (${C.CREEP_AGGRO_COOLDOWN}s cooldown per creep)`],
+  ['Tower targeting', 'priority: unit attacking an allied hero → unit attacking the tower → unit attacking any ally → nearest non-hero → nearest hero. Attacking an enemy hero under their tower pulls it onto you; attacking one of your own creeps drops it'],
+  ['Backdoor protection', `tier 2+ structures take ${C.BACKDOOR_REDUCTION * 100}% less damage while no enemy lane creep is within ${C.BACKDOOR_RANGE}`],
+  ['Fortify', `team ability: all structures invulnerable for ${C.GLYPH_DURATION}s, ${C.GLYPH_COOLDOWN}s cooldown`],
+  ['Elevation', '0 river bed · 1 normal ground · 2 base plateau. A unit cannot see units standing higher than itself'],
+  ['Line of sight', 'trees block vision; flying units (couriers, flight effects) see over everything; structures are always visible'],
+  ['Totems', `Watcher: ${UNITS.ward_observer.vision} vision, invisible, ${UNITS.ward_observer.hp} HP · Seer: reveals invisible units and totems within ${UNITS.ward_sentry.truesight}`],
+  ['Neutral camps', `spawn on every ${C.NEUTRAL_INTERVAL}s mark from ${C.NEUTRAL_FIRST}s if nothing stands within ${C.CAMP_BOX} of the camp (so camps can be stacked, up to ${C.CAMP_MAX_UNITS} units); neutrals give up after ${C.NEUTRAL_LEASH_TIME}s or ${C.NEUTRAL_LEASH_DIST} units; lane creeps fight neutrals pulled into them`],
+  ['Stash and courier', `away from the Wellspring purchases go to a ${C.STASH_SIZE}-slot stash; each hero has a flying courier (${UNITS.courier.ms} speed, ${UNITS.courier.hp} HP) that delivers automatically; killed couriers pay ${C.COURIER_KILL_GOLD} gold to each enemy and return after ${C.COURIER_RESPAWN}s`],
+  ['Buyback', `${C.BUYBACK_BASE} + net worth ÷ ${C.BUYBACK_NETWORTH_DIV} gold, ${C.BUYBACK_COOLDOWN}s cooldown`],
+  ['Gate Scroll', 'teleport to any allied structure after a 3s channel; cooldown follows the hero'],
+  ['River boss reward', `${UNITS.boss.gold[0]} gold to every hero on the team; the killer holds ${BOSS_REWARD.name} for ${C.AEGIS_DURATION}s: on death it revives in place after ${C.AEGIS_REVIVE}s and the death is not counted`],
 ]);
 p('## 2. Economy, experience, world timers', '');
 tbl(['Rule', 'Value'], [
@@ -45,7 +68,6 @@ tbl(['Rule', 'Value'], [
   ['Tower team gold (tier 1–4)', C.TOWER_GOLD.slice(1).join(' / ')], ['Warhall team gold', C.BARRACKS_GOLD],
   ['Creep waves', `first at ${C.FIRST_WAVE}s, then every ${C.WAVE_INTERVAL}s: ${C.WAVE_MELEE} melee + ${C.WAVE_RANGED} ranged (+1 melee after 15 min, +1 each after 30 min), siege every ${C.SIEGE_EVERY}th wave`],
   ['Creep upgrades', `every ${C.CREEP_UPGRADE_INTERVAL}s: +${C.CREEP_UPGRADE_HP * 100}% HP, +${C.CREEP_UPGRADE_DMG * 100}% damage, +${C.CREEP_UPGRADE_GOLD * 100}% bounty`],
-  ['Neutral camps', `first spawn ${C.NEUTRAL_FIRST}s, respawn ${C.NEUTRAL_RESPAWN}s after the camp is cleared`],
   ['Runes', `first at ${C.RUNE_FIRST}s, then every ${C.RUNE_INTERVAL}s at two river spots`],
   ['River boss', `spawns at ${C.BOSS_FIRST}s, respawns ${C.BOSS_RESPAWN}s after death`],
   ['Day / night', `${C.DAY_LENGTH}s each · hero vision ${C.VISION_DAY} day / ${C.VISION_NIGHT} night`],
@@ -74,11 +96,11 @@ tbl(['Unit', 'Kind', 'HP', 'HP regen', 'Armor', 'Magic resist', 'Damage', 'BAT',
 p('Neutral camps: ' + Object.entries(CAMPS).map(([k, v]) => `**${k}** = ${v.map(i => UNITS[i].name).join(', ')}`).join(' · '), '');
 p('Structure protection: tier 2 is invulnerable until tier 1 in that lane falls, tier 3 until tier 2, the Warhall until tier 3, the Heart Spires until any tier 3 falls, and the Heartstone until both Heart Spires fall. Destroying a Warhall upgrades the attackers\' creeps in that lane to Champions.', '');
 p('Runes: ' + Object.values(RUNES).map(r => `**${r.name}** (${Object.entries(r.mod.stats || {}).map(([k, v]) => `${k} ${v}`).join(', ')}${r.mod.flags ? ', ' + r.mod.flags.join(',') : ''}, ${r.mod.duration}s)`).join(' · '), '');
-p(`Boss reward: ${UNITS.boss.gold[0]} gold to every hero on the team and **${BOSS_BUFF.name}** (${Object.entries(BOSS_BUFF.stats).map(([k, v]) => `${k} +${v}`).join(', ')}) for ${BOSS_BUFF.duration}s. Each respawn: +${UNITS.boss.hpPerSpawn} HP, +${UNITS.boss.dmgPerSpawn} damage.`, '');
+p(`Boss: each respawn adds +${UNITS.boss.hpPerSpawn} HP and +${UNITS.boss.dmgPerSpawn} damage. Reward: see section 1b.`, '');
 
 p('## 6. Items', '');
 tbl(['Item', 'Category', 'Cost', 'Built from', 'Recipe cost', 'Stats', 'Active: mana / cooldown / range', 'Description'],
   ITEMS.map(i => [`${i.icon} **${i.name}**`, i.cat, i.cost, (i.from || []).map(c => ITEM_BY_ID[c].name).join(' + ') || '—', i.from ? i.recipe : '—', Object.entries(i.stats || {}).map(([k, v]) => `${k} ${v}`).join(', ') || '—', i.active ? `${i.active.manaCost || 0} / ${i.active.cooldown}s / ${i.active.castRange || '—'}` : '—', i.desc]));
-p('Stat keys: `str agi int all hp mana hp_regen mana_regen armor mr dmg dmg_pct ias ms ms_pct range evasion miss lifesteal spell_amp cleave reflect cdr multishot dmg_taken hp_regen_pct mana_regen_pct`.', '');
+p('Stat keys: `str agi int all hp mana hp_regen mana_regen armor mr dmg dmg_pct ias ms ms_pct range evasion miss lifesteal spell_amp cleave reflect cdr multishot dmg_taken hp_regen_pct mana_regen_pct status_res`.', '');
 writeFileSync(new URL('../docs/BALANCE.md', import.meta.url), L.join('\n'));
 console.log('docs/BALANCE.md written:', L.length, 'lines');

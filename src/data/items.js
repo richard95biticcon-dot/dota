@@ -12,8 +12,12 @@ export const ITEMS = [
     active: { type: 'none', instant: true, cooldown: 1, ai: 'low_hp', effects: [SELF([MOD(8, { hps: 50, name: 'Mending Draught' })])] } },
   { id: 'vial', name: 'Clarity Vial', icon: '🧴', cost: 60, cat: 'consumable', charges: 1, desc: 'Use: restore 200 mana over 16s.',
     active: { type: 'none', instant: true, cooldown: 1, ai: 'low_mana', effects: [SELF([MOD(16, { mps: 12.5, name: 'Clarity' })])] } },
-  { id: 'scroll', name: 'Recall Scroll', icon: '📜', cost: 90, cat: 'consumable', charges: 1, desc: 'Use: channel 3s, then teleport to your Wellspring. Cooldown 60s.',
-    active: { type: 'none', cooldown: 60, ai: 'recall', channel: { duration: 3, interval: 3, endEffects: [{ op: 'recall' }], effects: [] }, effects: [] } },
+  { id: 'scroll', name: 'Gate Scroll', icon: '📜', cost: 100, cat: 'consumable', charges: 1, desc: 'Use: pick a friendly structure anywhere (the minimap works). Channel 3s, then teleport beside it. Press the key twice to return to your Wellspring. Cooldown 80s.',
+    active: { type: 'point', castRange: 99999, castPoint: 0, noTurn: true, cooldown: 80, manaCost: 50, ai: 'tp', channel: { duration: 3, interval: 3, endEffects: [{ op: 'tpEnd' }], effects: [] }, effects: [{ op: 'tpStart' }] } },
+  { id: 'observer', name: 'Watcher Totem', icon: '👁️', cost: 60, cat: 'consumable', charges: 1, desc: 'Use: plant an invisible totem with 1600 vision for 6 minutes. Trees and high ground block its sight.',
+    active: { type: 'point', castRange: 500, castPoint: 0, cooldown: 1, ai: 'ward', effects: [{ op: 'summon', unit: 'ward_observer', count: 1, duration: 360, at: 'point' }] } },
+  { id: 'sentry', name: 'Seer Totem', icon: '🔦', cost: 60, cat: 'consumable', charges: 1, desc: 'Use: plant an invisible totem that reveals invisible units and enemy totems within 950 for 7 minutes.',
+    active: { type: 'point', castRange: 500, castPoint: 0, cooldown: 1, ai: 'ward', effects: [{ op: 'summon', unit: 'ward_sentry', count: 1, duration: 420, at: 'point' }] } },
 
   // ---------- basics ----------
   { id: 'twig', name: 'Sapling Twig', icon: '🌿', cost: 50, cat: 'basic', stats: { all: 1 }, desc: '+1 all attributes.' },
@@ -70,12 +74,15 @@ export const ITEMS = [
   { id: 'heart', name: 'Mountain Heart', icon: '🫀', cost: 4800, cat: 'defence', from: ['gem', 'gem', 'bracer'], stats: { str: 20, hp: 600, hp_regen_pct: 0.012 }, desc: '+20 strength, +600 health, regenerate 1.2% max health per second.' },
   { id: 'ember', name: 'Emberheart Mantle', icon: '🔥', cost: 4100, cat: 'defence', from: ['gem', 'cloak'], stats: { hp: 350, mr: 0.15 },
     passive: { aura: { radius: 600, team: 'enemy', mod: { id: 'aura_ember', name: 'Emberheart', dps: 50, debuff: true } } }, desc: '+350 health, +15% magic resistance. Aura: burns enemies within 600 for 50 magic damage per second.' },
+  { id: 'sash', name: 'Stalwart Sash', icon: '🎗️', cost: 2300, cat: 'defence', from: ['bracer', 'ring'], stats: { str: 12, hp_regen: 4, status_res: 0.2 }, desc: '+12 strength, +4 health regen, +20% status resistance (enemy disables and debuffs end 20% sooner).' },
   { id: 'pendant', name: 'Spellward Pendant', icon: '🧿', cost: 1800, cat: 'defence', from: ['cloak', 'ring'], stats: { mr: 0.22, hp_regen: 5 }, desc: '+22% magic resistance, +5 health regen. Use: shield an ally for 325 damage (10s).',
     active: { type: 'unit', team: 'ally', castRange: 800, castPoint: 0, cooldown: 40, manaCost: 60, ai: 'protect', effects: [MOD(10, { shield: 325, name: 'Spellward' })] } },
 
   // ---------- arcane ----------
   { id: 'chalice', name: 'Chalice of Renewal', icon: '🏆', cost: 1900, cat: 'arcane', from: ['vest', 'ring', 'twig'], stats: { armor: 5, hp_regen: 3, all: 4 }, desc: '+5 armor, +3 health regen, +4 all attributes. Use: heal allies within 800 for 275.',
     active: { type: 'none', instant: true, cooldown: 50, manaCost: 100, ai: 'heal_area', effects: [AREA(800, [{ op: 'heal', amount: 275 }], { at: 'caster', team: 'ally' })] } },
+  { id: 'censer', name: 'Purifying Censer', icon: '🕯️', cost: 1900, cat: 'arcane', from: ['cloak', 'charm'], stats: { mr: 0.15, mana_regen: 1.5 }, desc: '+15% magic resistance, +1.5 mana regen. Use: strong dispel on an ally (removes stuns, hexes, roots, silences and slows) and heal 120.',
+    active: { type: 'unit', team: 'ally', castRange: 700, castPoint: 0, cooldown: 40, manaCost: 75, ai: 'cleanse', effects: [{ op: 'dispel', kind: 'strong', on: 'target' }, { op: 'heal', amount: 120 }] } },
   { id: 'conduit', name: 'Arcane Conduit', icon: '🔮', cost: 3000, cat: 'arcane', from: ['staff', 'crystal', 'charm'], stats: { int: 16, mana: 300, mana_regen: 2, spell_amp: 0.12 }, desc: '+16 intelligence, +300 mana, +2 mana regen, +12% spell amplification.' },
   { id: 'scorch', name: 'Scorch Rod', icon: '🧨', cost: 2700, cat: 'arcane', from: ['staff', 'cap'], stats: { int: 14, str: 6, agi: 6 }, desc: '+14 intelligence, +6 strength, +6 agility. Use: 450 magic damage to an enemy.',
     active: { type: 'unit', team: 'enemy', castRange: 700, castPoint: 0, cooldown: 28, manaCost: 150, ai: 'nuke', effects: [D(450)] } },

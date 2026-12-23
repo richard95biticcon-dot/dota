@@ -35,7 +35,7 @@ export class BotBrain {
       if ((df < 900 && hp > 0.9 && mp > 0.7) || (hp > 0.8 && mp > 0.45 && !this.trip && nearD > 1800)) { this.state = 'lane'; this.trip = false; }
       else {
         if (this.cast('escape', near, eH, aH)) return;
-        if (nearD > 900 || hp > 0.5) { if (this.cast('sustain', near, eH, aH)) return; if (df > 3500 && nearD > 1400 && this.useItem('recall')) return; }
+        if (nearD > 900 || hp > 0.5) { if (this.cast('sustain', near, eH, aH)) return; if (df > 3500 && nearD > 1400 && this.useTp(f)) return; }
         this.move(f.x, f.y); return;
       }
     }
@@ -65,18 +65,24 @@ export class BotBrain {
     }
     // ---------------- shop trip ----------------
     const goal = this.goalItem();
-    if (goal && h.gold >= w.priceFor(h, goal) + 150 && w.time - this.lastTrip > 100 && nearD > 1300) { this.state = 'retreat'; this.trip = true; this.lastTrip = w.time; return; }
+    // walk (or teleport) home only for upgrades that need components already in the inventory; everything else arrives by courier
+    if (goal && w.parts(h, ITEM_BY_ID[goal], false).inv.length && h.gold >= this.basePrice(goal) + 100 && w.time - this.lastTrip > 100 && nearD > 1300) { this.state = 'retreat'; this.trip = true; this.lastTrip = w.time; return; }
 
     // ---------------- objective ----------------
     const T = this.teamPlan(), lane = T.defend ? null : (T.push || this.lane);
-    if (T.defend && D(h, T.defend) > 900) { this.amove(T.defend.x, T.defend.y); return; }
     const front = T.defend || this.laneFront(lane);
+    if (D(h, front) > 5500 && hp > 0.7 && nearD > 1200 && this.useTp(front)) return;
+    if (T.defend && D(h, T.defend) > 900) { this.amove(T.defend.x, T.defend.y); return; }
     if (D(h, front) > 1500) { this.move(front.x, front.y); return; }
     const s = h.stats, avg = (s.dmgMin + s.dmgMax) / 2, reach = s.range + 280;
     const creeps = w.unitsIn(h.x, h.y, 900, u => !u.dead && u.team === enemyT && !u.isHero && !u.isBuilding && w.canSee(h.team, u));
     let lh = null, low = null;
     for (const c of creeps) { const d = D(c, h) - c.radius; if (d > reach + 200) continue; const kill = avg * armorMult(c.stats.armor) * (this.skill ? 1.1 : 1.6); if (c.hp <= kill && (!lh || c.hp < lh.hp)) lh = c; if (!low || c.hp < low.hp) low = c; }
     if (lh) { this.attack(lh); return; }
+    if (this.skill && near && nearD < 1300) {            // deny a dying allied creep when an enemy hero is around to lose the XP
+      const dn = w.unitsIn(h.x, h.y, reach, u => !u.dead && u.team === h.team && u.kind === 'creep' && u.hp < u.stats.maxHp * C.DENY_HP_PCT && u.hp <= avg * armorMult(u.stats.armor) * 1.1)[0];
+      if (dn) { this.attack(dn); return; }
+    }
     if (creeps.length >= 3 && mp > 0.55 && h.level >= 3 && this.cast('farm', low, eH, aH, creeps)) return;
     // harass
     if (near && nearD < s.range + 150 && hp > 0.55 && !underTower && w.rng() < 0.5) { this.attack(near); return; }
@@ -99,6 +105,7 @@ export class BotBrain {
     if (w.time < T.next) return T;
     T.next = w.time + 2; T.defend = null;
     const S = w.structs[team], core = S.coreUnit;
+    if (w.time >= w.glyphReady[team]) for (const k of ['tower2', 'tower3', 'tower4', 'barracks', 'core']) for (const b of S[k] || []) if (!b.dead && !b.flags.invuln && b.hp < b.stats.maxHp * 0.45 && w.time - b.lastDmgTime < 2 && w.heroes.some(e => e.team !== team && !e.dead && D(e, b) < 1300)) { w.useGlyph(team); break; }
     const threats = w.unitsIn(core.x, core.y, 2600, u => !u.dead && u.team === 1 - team && (u.isHero || u.kind === 'creep'));
     const power = threats.reduce((s, u) => s + (u.isHero ? 3 : 1), 0);
     if (power >= 5) { const c = threats.find(u => u.isHero) || threats[0]; T.defend = { x: (c.x + core.x) / 2, y: (c.y + core.y) / 2 }; }
@@ -161,6 +168,7 @@ export class BotBrain {
           case 'global_heal': { const n = w.heroes.filter(a => a.team === h.team && !a.dead && hpP(a) < 0.4 && w.time - a.lastHeroDmg < 3).length; if (n >= 1) r = !h.issueCast(inst); break; }
           case 'low_hp': if (hpP(h) < 0.55 && (!eH.length || D(eH[0], h) > 700) && !h.mods.some(m => m.name === 'Mending Draught')) r = !h.issueCast(inst); break;
           case 'low_mana': if (h.mana / h.stats.maxMana < 0.3 && !h.mods.some(m => m.name === 'Clarity')) r = !h.issueCast(inst); break;
+          case 'cleanse': { const a = aH.find(x => x !== h && (x.flags.stun || x.flags.hex || x.flags.root || x.flags.silence) && D(x, h) <= range + 100); if (a) r = !h.issueCast(inst, a); break; }
         }
       } else if (mode === 'sustain') {
         if (ai === 'low_hp' && hpP(h) < 0.6 && !h.mods.some(m => m.name === 'Mending Draught')) r = !h.issueCast(inst);
@@ -182,6 +190,13 @@ export class BotBrain {
     }
     return false;
   }
+  useTp(p) { const h = this.h; for (const it of h.items) if (it && it.def && it.def.ai === 'tp' && !h.castError(it)) { if (!h.issueCast(it, null, { x: p.x, y: p.y })) { this.castAt = this.w.time; return true; } } return false; }
+  basePrice(id) { const h = this.h, def = ITEM_BY_ID[id], P = this.w.parts(h, def, false); return def.cost - P.st.reduce((s, i) => s + h.stash[i].item.cost, 0) - P.inv.reduce((s, i) => s + h.items[i].item.cost, 0); }
+  // called once a second while dead: shop, spend points, and buy back when the base is in danger late in the game
+  whileDead() {
+    const h = this.h, w = this.w; this.spendPoints(); this.shop();
+    if (w.time > 1200 && !h.revivePos && w.teamAI[h.team].defend && h.respawnAt - w.time > 12 && w.time >= h.buybackReady && h.gold >= w.buybackCost(h) + 200) w.buyback(h);
+  }
   useItem(tag) { const h = this.h; for (const it of h.items) if (it && it.def && it.def.ai === tag && !h.castError(it)) { if (!h.issueCast(it)) { this.castAt = this.w.time; return true; } } return false; }
 
   spendPoints() {
@@ -194,9 +209,9 @@ export class BotBrain {
     }
   }
   goalItem() {
-    const h = this.h, build = h.def.build || [];
-    const has = id => h.items.some(it => it && it.item.id === id);
-    // an item counts as done if owned or already merged into a later item of the build
+    const h = this.h, build = h.def.build || [], all = [...h.items, ...h.stash, ...(h.courier ? h.courier.cargo : [])];
+    const has = id => all.some(it => it && it.item.id === id);
+    // an item counts as done if owned (anywhere) or already merged into a later item of the build
     while (this.buildIdx < build.length) {
       const id = build[this.buildIdx];
       const merged = build.slice(this.buildIdx + 1).some(n => has(n) && (ITEM_BY_ID[n].from || []).includes(id));
@@ -206,20 +221,28 @@ export class BotBrain {
   }
   shop() {
     const h = this.h, w = this.w;
-    if (!w.canShop(h) || w.time < (this.nextShop || 0)) return;
+    if (w.time < (this.nextShop || 0)) return;
     this.nextShop = w.time + 1;
+    const remote = !w.canShop(h), owned = id => [...h.items, ...h.stash, ...(h.courier ? h.courier.cargo : [])].some(it => it && it.item.id === id);
     for (let guard = 0; guard < 8; guard++) {
       const goal = this.goalItem(); if (!goal) break;
-      const def = ITEM_BY_ID[goal], parts = w.ownedParts(h, def);
-      if (!parts.length && !h.items.includes(null)) { const i = h.items.findIndex(it => it && it.item.cat === 'consumable'); if (i >= 0) w.sellItem(h, i); else break; }
-      if (!w.buyItem(h, goal)) continue;
+      const def = ITEM_BY_ID[goal], P = w.parts(h, def, false);
+      if (remote && P.inv.length) {                         // needs inventory parts: can only be combined at the shop
+        const miss = (def.from || []).filter(c => !owned(c))[0];
+        if (miss && h.gold >= ITEM_BY_ID[miss].cost + 60 && h.stash.length < 6 && !w.buyItem(h, miss)) continue;
+        break;
+      }
+      if (!remote && !P.inv.length && !P.st.length && !h.items.includes(null)) { const i = h.items.findIndex(it => it && it.item.cat === 'consumable'); if (i >= 0) w.sellItem(h, i); else break; }
+      if (h.gold >= w.priceFor(h, goal) && !w.buyItem(h, goal)) continue;
+      const have = [...h.items, ...h.stash, ...(h.courier ? h.courier.cargo : [])].filter(Boolean).map(it => it.item.id), need = [];
+      for (const c of def.from || []) { const i = have.indexOf(c); if (i >= 0) have.splice(i, 1); else need.push(c); }
       let bought = false;
-      const need = [...(def.from || [])]; for (const i of parts) need.splice(need.indexOf(h.items[i].item.id), 1);
-      for (const c of need) if (h.gold >= ITEM_BY_ID[c].cost && h.items.includes(null) && !w.buyItem(h, c)) { bought = true; break; }
+      for (const c of need) if (h.gold >= ITEM_BY_ID[c].cost && (remote ? h.stash.length < 6 : true) && !w.buyItem(h, c)) { bought = true; break; }
       if (!bought) break;
     }
-    const free = h.items.filter(x => !x).length, has = id => h.items.some(it => it && it.item.id === id);
-    if (free >= 2 && h.gold >= 250 && !has('draught') && h.level < 14) w.buyItem(h, 'draught');
-    if (free >= 2 && h.gold >= 200 && !has('scroll') && h.items.some(it => it && it.item.boots)) w.buyItem(h, 'scroll');
+    if (remote) return;
+    const free = h.items.filter(x => !x).length;
+    if (free >= 2 && h.gold >= 250 && !owned('draught') && h.level < 14) w.buyItem(h, 'draught');
+    if (free >= 2 && h.gold >= 200 && !owned('scroll') && h.items.some(it => it && it.item.boots)) w.buyItem(h, 'scroll');
   }
 }

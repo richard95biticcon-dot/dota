@@ -5,12 +5,15 @@ import { R, levelValues, abilityStat, makeCtx, runEffects, resolveMod } from './
 let NEXT_ID = 1;
 const IDLE = () => ({ t: 'idle' });
 const BUILDINGS = { tower: 1, barracks: 1, core: 1, fountain: 1 };
+const STRONG = { stun: 1, hex: 1, sleep: 1 };   // only a strong dispel removes these
 
 export class Unit {
   constructor(world, def, team, x, y, o = {}) {
     this.world = world; this.id = NEXT_ID++; this.def = def; this.kind = def.kind; this.team = team;
     this.x = this.px = x; this.y = this.py = y; this.facing = o.facing ?? (team === 0 ? -0.78 : 2.36);
     this.radius = def.radius; this.isHero = def.kind === 'hero'; this.isBuilding = !!BUILDINGS[def.kind];
+    this.noSpell = def.kind === 'ward' || def.kind === 'courier';   // ignored by spells, auras and auto-targeting
+    this.queue = []; this.backT = 0; this.disjoint = -1;
     this.level = 1; this.xp = 0; this.skillPoints = 0; this.spareAttr = 0;
     this.mods = []; this.flags = {}; this.stats = {}; this.crits = []; this.onHits = []; this.auras = [];
     this.abilities = (def.abilities || []).map((a, i) => ({ def: a, level: 0, cd: 0, slot: i }));
@@ -54,6 +57,8 @@ export class Unit {
     }
     for (const m of this.mods) { if (m.stats) add(m.stats, null, m.stacks || 1); if (m.flags) for (const f of m.flags) flags[f] = true; }
     if (this.protected || d.invulnerable) flags.invuln = true;
+    if (d.invisible) flags.invis = true;
+    if (d.flying || this.noSpell) flags.phased = true;
     const s = this.stats, prevHp = s.maxHp, prevMana = s.maxMana;
     let dmgBase = 0, ias = C.IAS_BASE + g('ias'), mrBase = d.mr || 0;
     if (this.isHero) {
@@ -80,14 +85,17 @@ export class Unit {
     s.ms = d.ms ? clamp((d.ms + g('ms')) * (1 + g('ms_pct')), C.MS_MIN, C.MS_MAX) : 0;
     s.range = d.range + g('range'); s.turnRate = d.turnRate;
     s.evasion = 1 - evM; s.miss = 1 - missM; s.lifesteal = g('lifesteal'); s.cleave = g('cleave'); s.reflect = g('reflect');
-    s.cdr = Math.min(0.6, g('cdr')); s.multishot = g('multishot'); s.multishotMult = g('multishot_mult') || 0.5; s.dmgTaken = 1 + g('dmg_taken');
+    s.statusRes = Math.min(C.STATUS_RES_MAX, g('status_res')); s.cdr = Math.min(0.6, g('cdr')); s.multishot = g('multishot'); s.multishotMult = g('multishot_mult') || 0.5; s.dmgTaken = 1 + g('dmg_taken');
     this.crits = crits; this.onHits = onHits; this.auras = auras; this.flags = flags;
     if (prevHp && !this.dead) { if (s.maxHp !== prevHp) this.hp = Math.max(1, (this.hp / prevHp) * s.maxHp); if (prevMana && s.maxMana !== prevMana) this.mana = (this.mana / prevMana) * s.maxMana; }
   }
 
   addMod(m, src, duration) {
     const w = this.world;
-    if (m.debuff && src && src.team !== this.team && (this.flags.mimmune || this.flags.invuln || this.isBuilding)) return null;
+    if (m.debuff && src && src.team !== this.team) {
+      if (this.flags.mimmune || this.flags.invuln || this.isBuilding || this.noSpell) return null;
+      if (!m.aura) duration *= 1 - this.stats.statusRes;
+    }
     let ex = this.mods.find(x => x.id === m.id);
     if (ex) { ex.expires = Math.max(ex.expires, w.time + duration); ex.src = src; if (m.shield != null) ex.shield = m.shield; if (m.stats) ex.stats = m.stats; if (m.dps != null) ex.dps = m.dps; this.recalc(); return ex; }
     ex = { ...m, src, expires: w.time + duration, applied: w.time, total: duration, acc: 0 };
@@ -95,9 +103,11 @@ export class Unit {
     return ex;
   }
   removeMods(pred) { const n = this.mods.length; this.mods = this.mods.filter(m => !pred(m)); if (this.mods.length !== n) this.recalc(); }
-  dispel() { this.removeMods(m => m.debuff); }
-  breakInvis() { if (this.flags.invis) this.removeMods(m => m.flags && m.flags.includes('invis')); }
-  teleport(x, y) { const p = this.world.nav.nearestWalkable(x, y); this.x = this.px = p.x; this.y = this.py = p.y; this.path = null; this.teleported = this.world.tick; }
+  // basic dispel removes slows, roots, silences and damage-over-time; strong dispel also removes stuns, hexes and sleeps
+  dispel(kind = 'basic', debuffs = true) { this.removeMods(m => !m.aura && !!m.debuff === debuffs && m.dispel !== 'none' && (kind === 'strong' || !(m.flags && m.flags.some(f => STRONG[f])))); }
+  breakInvis() { if (this.flags.invis && !this.def.invisible) this.removeMods(m => m.flags && m.flags.includes('invis')); }
+  // teleporting disjoints every tracking projectile already in flight
+  teleport(x, y) { const p = this.world.nav.nearestWalkable(x, y); this.x = this.px = p.x; this.y = this.py = p.y; this.path = null; this.teleported = this.world.tick; this.disjoint = ++this.world.seq; }
 
   // ------------------------------------------------------------ hero progression
   xpToNext() { return this.level >= C.MAX_LEVEL ? Infinity : C.XP_TABLE[this.level - 1]; }
@@ -118,7 +128,14 @@ export class Unit {
   levelUp(slot) { const ab = this.abilities[slot]; if (!ab || !this.canLevel(ab)) return false; ab.level++; this.skillPoints--; this.recalc(); return true; }
 
   // ------------------------------------------------------------ orders
-  setOrder(o) { this.order = o; this.path = null; this.atkWind = -1; this.cast = null; if (this.channel) this.endChannel(true); }
+  // A direct order replaces everything and cancels any backswing or channel (animation cancelling).
+  // A queued order (shift) waits for the current action, its backswing and earlier queued orders.
+  setOrder(o, queued) {
+    if (queued && ((this.order.t !== 'idle' && !this.order.auto) || this.queue.length || this.channel || this.cast || this.motion || this.backT > 0)) { if (this.queue.length < 16) this.queue.push(o); return; }
+    this.queue.length = 0; this.order = o; this.path = null; this.atkWind = -1; this.cast = null; this.backT = 0; if (this.channel) this.endChannel(true);
+  }
+  done() { this.order = this.queue.shift() || IDLE(); this.path = null; this.atkWind = -1; this.cast = null; }
+  canDeny(t) { return this.isHero && t !== this && !t.flags.invuln && ((t.kind === 'creep' && t.hp < t.stats.maxHp * C.DENY_HP_PCT) || (t.kind === 'tower' && t.hp < t.stats.maxHp * C.TOWER_DENY_HP_PCT)); }
   manaCost(inst) { return abilityStat(inst.def, 'manaCost', inst.level || 1); }
   castRange(inst) { return abilityStat(inst.def, 'castRange', inst.level || 1); }
   castError(inst) {
@@ -134,7 +151,7 @@ export class Unit {
     return null;
   }
   // returns null on success or an error string
-  issueCast(inst, target, point) {
+  issueCast(inst, target, point, queued) {
     const err = this.castError(inst); if (err) return err;
     const def = inst.def;
     if (def.type === 'unit') {
@@ -146,12 +163,13 @@ export class Unit {
       if (!ally && target.flags.mimmune) return 'Target is spell immune';
     }
     if (def.type === 'none' && def.instant) { this.execute(inst, null, null); return null; }
-    this.setOrder({ t: 'cast', inst, target, point: point ? { x: point.x, y: point.y } : null });
+    this.setOrder({ t: 'cast', inst, target, point: point ? { x: point.x, y: point.y } : null }, queued);
     return null;
   }
   execute(inst, target, point) {
     const def = inst.def, lvl = inst.level || 1, w = this.world;
     this.mana -= this.manaCost(inst); inst.cd = abilityStat(def, 'cooldown', lvl) * (1 - this.stats.cdr);
+    if (inst.item) (this.cdUntil ||= {})[inst.item.id] = w.time + inst.cd;   // item cooldowns follow the hero, not the copy
     this.breakInvis(); this.anim.cast = w.time;
     const ctx = makeCtx(w, this, def, lvl, target, point, inst);
     w.emit({ t: 'cast', unit: this, def });
@@ -162,19 +180,28 @@ export class Unit {
   endChannel(interrupted) { const ch = this.channel; this.channel = null; if (ch && !interrupted) runEffects(ch.spec.endEffects, ch.ctx); }
 
   validTarget(t, auto) {
-    if (!t || t.dead || t.team === this.team || !this.world.canSee(this.team, t)) return false;
-    if (auto) { if (t.flags.invuln) return false; const r = this.def.acquire + 350; if ((t.x - this.x) ** 2 + (t.y - this.y) ** 2 > r * r) return false; }
+    if (!t || t.dead) return false;
+    if (t.team === this.team) return !auto && this.canDeny(t);
+    if (!this.world.canSee(this.team, t)) return false;
+    if (auto) {
+      if (t.flags.invuln || t.noSpell) return false;
+      const r = this.def.ms ? this.def.acquire + 350 : this.stats.range + 60;
+      if (Math.hypot(t.x - this.x, t.y - this.y) - t.radius > r) return false;
+    }
     return true;
   }
+  // Towers pick by priority: (0) units attacking an allied hero, (1) units attacking the tower, (2) units attacking
+  // any ally, (3) nearest non-hero unit, (4) nearest hero. Everything else simply takes the nearest enemy.
   acquire(range = this.def.acquire, neutrals = false) {
-    const w = this.world; let best = null, bd = 1e18, tower = this.kind === 'tower' || this.kind === 'fountain';
+    if (this.team === TEAM.NEUTRAL) return null;
+    const w = this.world, tower = this.kind === 'tower' || this.kind === 'fountain', creep = this.kind === 'creep'; let best = null, bd = 1e18;
     for (const u of w.unitsIn(this.x, this.y, range + 120)) {
-      if (u.dead || u.team === this.team || u.flags.invuln || !w.canSee(this.team, u)) continue;
-      if (u.team === TEAM.NEUTRAL && !neutrals && this.team !== TEAM.NEUTRAL) continue;
-      if (this.team === TEAM.NEUTRAL) continue;
+      if (u.dead || u.team === this.team || u.flags.invuln || u.noSpell || !w.canSee(this.team, u)) continue;
+      if (u.team === TEAM.NEUTRAL && !neutrals && !creep) continue;
       let d = Math.hypot(u.x - this.x, u.y - this.y) - u.radius;
       if (d > range) continue;
-      if (tower && u.isHero) d += 5000; else if (u.isBuilding) d += 300;
+      if (tower) { const at = u.order.target, pr = at && !at.dead && at.team === this.team ? (at.isHero ? 0 : at === this ? 1 : 2) : u.isHero ? 4 : 3; d += pr * 10000; }
+      else if (u.isBuilding) d += 300;
       if (d < bd) { bd = d; best = u; }
     }
     return best;
@@ -269,32 +296,42 @@ export class Unit {
       } else if (o.t === 'amove' && !o.target && this.owner) { o.x = this.owner.x; o.y = this.owner.y; }
     } else if (this.kind === 'neutral' || this.kind === 'boss') {
       const home = this.home, dh = Math.hypot(home.x - this.x, home.y - this.y);
-      if (o.t === 'attack') { if (dh > 750 || !this.validTarget(o.target)) { this.order = { t: 'move', x: home.x, y: home.y }; this.returning = true; } }
-      else if (o.t === 'idle') { if (this.returning) { this.returning = false; } if (dh > 60) this.order = { t: 'move', x: home.x, y: home.y }; else if (this.hp < this.stats.maxHp && w.time - this.lastDmgTime > 4) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.08); }
+      if (o.t === 'attack') {
+        if (!this.aggroAt) this.aggroAt = w.time;
+        const far = dh > (this.kind === 'boss' ? 700 : C.NEUTRAL_LEASH_DIST), bored = w.time - this.aggroAt > C.NEUTRAL_LEASH_TIME && w.time - this.lastDmgTime > 2.5;
+        if (far || bored || !this.validTarget(o.target)) { this.order = { t: 'move', x: home.x, y: home.y }; this.path = null; this.atkWind = -1; this.aggroAt = 0; this.noAggroUntil = w.time + 1.5; }
+      } else if (o.t === 'idle') {
+        this.aggroAt = 0;
+        if (dh > 60) this.order = { t: 'move', x: home.x, y: home.y };
+        else if (this.hp < this.stats.maxHp && w.time - this.lastDmgTime > 4) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.08);
+      }
     }
   }
 
   runOrder(dt) {
-    const o = this.order, w = this.world, slot = w.tick % 6 === this.id % 6;
+    const w = this.world, slot = w.tick % 6 === this.id % 6;
+    if (this.backT > 0) { this.backT -= dt; return; }          // finishing an attack or cast animation
+    const o = this.order;
     switch (o.t) {
       case 'idle':
-        if (slot && this.def.dmg[1] > 0 && !this.flags.invis && this.team !== TEAM.NEUTRAL) { const t = this.acquire(); if (t) this.order = { t: 'attack', target: t, auto: true }; }
+        if (this.queue.length) { this.done(); break; }
+        if (slot && this.def.dmg[1] > 0 && !this.flags.invis && this.team !== TEAM.NEUTRAL && !(this.isHero && (this.autoAttack === 0 || (this.autoAttack === 1 && o.noAuto)))) { const t = this.acquire(); if (t) this.order = { t: 'attack', target: t, auto: true }; }
         break;
       case 'hold':
         if (o.target && (!this.validTarget(o.target, true) || Math.hypot(o.target.x - this.x, o.target.y - this.y) - o.target.radius > this.stats.range + 60)) o.target = null;
         if (!o.target && slot) o.target = this.acquire(this.stats.range + 30);
         if (o.target) this.attackStep(o.target, dt, true);
         break;
-      case 'move': if (this.moveTo(o.x, o.y, dt)) this.order = IDLE(); break;
+      case 'move': if (this.moveTo(o.x, o.y, dt)) this.done(); break;
       case 'amove': case 'lane':
-        if (o.target && !this.validTarget(o.target, true)) { o.target = null; this.atkWind = -1; this.path = null; }
+        if (o.target && (!this.validTarget(o.target, true) || (o.aggroUntil && w.time > o.aggroUntil))) { o.target = null; o.aggroUntil = 0; this.atkWind = -1; this.path = null; }
         if (!o.target && slot) { o.target = this.acquire(this.def.acquire, o.t === 'amove' && this.isHero); if (o.target) this.path = null; }
         if (o.target) { this.attackStep(o.target, dt); break; }
         if (o.t === 'lane') { const wp = o.wps[o.i]; if (this.moveTo(wp.x, wp.y, dt, 220) && o.i < o.wps.length - 1) { o.i++; this.path = null; } }
-        else if (this.moveTo(o.x, o.y, dt)) this.order = IDLE();
+        else if (this.moveTo(o.x, o.y, dt)) this.done();
         break;
       case 'attack':
-        if (!this.validTarget(o.target, o.auto)) { this.order = IDLE(); this.atkWind = -1; this.path = null; break; }
+        if (!this.validTarget(o.target, o.auto)) { this.done(); break; }
         this.attackStep(o.target, dt);
         break;
       case 'cast': this.castStep(dt); break;
@@ -341,14 +378,18 @@ export class Unit {
     if (d > s.range + C.ATTACK_RANGE_BUFFER + (this.atkWind >= 0 ? 160 : 0)) { this.atkWind = -1; if (!noMove) this.moveTo(t.x, t.y, dt, 0); return; }
     if (f.disarm || f.hex) { this.atkWind = -1; return; }
     if (!this.turnToward(Math.atan2(t.y - this.y, t.x - this.x), dt)) return;
-    if (this.atkWind < 0) { if (this.atkCd > 0) return; this.atkWind = 0; this.anim.attack = this.world.time; this.anim.attackDur = s.attackPoint; }
+    if (this.atkWind < 0) { if (this.atkCd > 0) return; this.atkWind = 0; this.anim.attack = this.world.time; this.anim.attackDur = s.attackPoint; if (this.isHero) this.world.onAttackStart(this, t); }
     this.atkWind += dt;
-    if (this.atkWind >= s.attackPoint) { this.atkWind = -1; this.atkCd = s.attackInterval - s.attackPoint; this.launchAttack(t); }
+    if (this.atkWind >= s.attackPoint) {
+      this.atkWind = -1; this.atkCd = s.attackInterval - s.attackPoint;
+      this.backT = (this.def.backswing || 0) / (s.ias / 100);   // recovery: the unit will not chase or act until it ends or a new order cancels it
+      this.launchAttack(t);
+    }
   }
   launchAttack(t) {
     const w = this.world, d = this.def;
     this.breakInvis();
-    if (d.projSpeed) w.projectiles.push({ kind: 'attack', x: this.x, y: this.y, target: t, speed: d.projSpeed, src: this, team: this.team, color: d.color ?? (this.team === 0 ? 0xffd070 : this.team === 1 ? 0xb080ff : 0xa0e0a0), size: this.isHero ? 20 : this.kind === 'tower' || this.kind === 'fountain' ? 30 : 13 });
+    if (d.projSpeed) w.projectiles.push({ kind: 'attack', born: ++w.seq, x: this.x, y: this.y, target: t, speed: d.projSpeed, src: this, team: this.team, color: d.color ?? (this.team === 0 ? 0xffd070 : this.team === 1 ? 0xb080ff : 0xa0e0a0), size: this.isHero ? 20 : this.kind === 'tower' || this.kind === 'fountain' ? 30 : 13 });
     else w.resolveAttack(this, t);
     if (this.stats.multishot > 0 && d.projSpeed) {
       let n = this.stats.multishot;
@@ -356,16 +397,16 @@ export class Unit {
         if (n <= 0) break;
         if (u === t || !this.validTarget(u, true) || u.isBuilding || u.team === TEAM.NEUTRAL && t.team !== TEAM.NEUTRAL) continue;
         if (Math.hypot(u.x - this.x, u.y - this.y) - u.radius > this.stats.range + 40) continue;
-        n--; w.projectiles.push({ kind: 'attack', x: this.x, y: this.y, target: u, speed: d.projSpeed, src: this, team: this.team, color: d.color, size: 14, mult: this.stats.multishotMult, secondary: true });
+        n--; w.projectiles.push({ kind: 'attack', born: ++w.seq, x: this.x, y: this.y, target: u, speed: d.projSpeed, src: this, team: this.team, color: d.color, size: 14, mult: this.stats.multishotMult, secondary: true });
       }
     }
   }
   castStep(dt) {
     const o = this.order, inst = o.inst, def = inst.def, w = this.world;
-    if (this.castError(inst)) { this.order = IDLE(); this.cast = null; return; }
+    if (this.castError(inst)) { this.done(); return; }
     if (def.type === 'unit') {
       const t = o.target;
-      if (!t || t.dead || (t.team !== this.team && (!w.canSee(this.team, t) || t.flags.mimmune))) { this.order = IDLE(); this.cast = null; return; }
+      if (!t || t.dead || (t.team !== this.team && (!w.canSee(this.team, t) || t.flags.mimmune))) { this.done(); return; }
       o.point = { x: t.x, y: t.y };
     }
     if (def.type !== 'none') {
@@ -375,15 +416,15 @@ export class Unit {
         if (def._clamp) { const k = range / (d || 1); o.point = { x: this.x + dx * k, y: this.y + dy * k }; }
         else { this.cast = null; this.moveTo(o.point.x, o.point.y, dt, 0); return; }
       }
-      if (o.target !== this && d > 1 && !this.turnToward(Math.atan2(dy, dx), dt)) return;
+      if (!def.noTurn && o.target !== this && d > 1 && !this.turnToward(Math.atan2(dy, dx), dt)) return;
     }
     if (!this.cast) { this.cast = { t: 0 }; this.anim.cast = w.time; }
     this.cast.t += dt;
     if (this.cast.t >= def.castPoint) {
-      this.cast = null;
-      const t = o.target;
-      this.order = def.type === 'unit' && t && t.team !== this.team && !def.isItem ? { t: 'attack', target: t } : IDLE();
-      this.execute(inst, t, o.point);
+      const t = o.target, point = o.point;
+      if (def.type === 'unit' && t && t.team !== this.team && !def.isItem && !this.queue.length) { this.order = { t: 'attack', target: t }; this.cast = null; this.path = null; } else this.done();
+      this.execute(inst, t, point);
+      if (!this.channel && !this.motion) this.backT = def.castBackswing ?? C.CAST_BACKSWING;
     }
   }
 }

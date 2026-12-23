@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "sim": "node tools/sim.mjs",
+    "test": "node tools/test-mechanics.mjs",
     "docs": "node tools/gen-docs.mjs"
   },
   "dependencies": {

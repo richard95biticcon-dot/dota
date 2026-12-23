@@ -24,7 +24,9 @@ export const C = {
   CLEAVE_RADIUS: 300,
   HERO_BUILDING_DMG: 0.5,       // heroes deal reduced attack damage to structures
   DEFAULT_CAST_POINT: 0.3,
-  UPHILL_MISS: 0,
+  UPHILL_MISS: 0.25,            // ranged attacks aimed at a unit on higher ground miss this often
+  CAST_BACKSWING: 0.35,         // default recovery after a spell; a new order cancels it
+  STATUS_RES_MAX: 0.8,
 
   // --- economy --------------------------------------------------------------
   START_GOLD: 600,
@@ -32,7 +34,7 @@ export const C = {
   HERO_KILL_GOLD_BASE: 180, HERO_KILL_GOLD_PER_LEVEL: 9, HERO_KILL_STREAK_GOLD: 60,
   ASSIST_GOLD_BASE: 60, ASSIST_GOLD_PER_LEVEL: 6,
   HERO_KILL_XP_BASE: 100, HERO_KILL_XP_PER_LEVEL: 22,
-  XP_RANGE: 1400,
+  XP_RANGE: 1500,
   ASSIST_WINDOW: 14,            // seconds a hit counts toward an assist
   SELL_REFUND: 0.5,
   SHOP_RANGE: 1500,             // distance from own fountain within which purchases are allowed
@@ -46,14 +48,27 @@ export const C = {
   WAVE_MELEE: 3, WAVE_RANGED: 1, SIEGE_EVERY: 6,
   CREEP_UPGRADE_INTERVAL: 450,  // every 7.5 min creeps gain stats
   CREEP_UPGRADE_HP: 0.12, CREEP_UPGRADE_DMG: 0.10, CREEP_UPGRADE_GOLD: 0.06,
-  NEUTRAL_RESPAWN: 60, NEUTRAL_FIRST: 30,
+  NEUTRAL_FIRST: 60, NEUTRAL_INTERVAL: 60,   // camps spawn on every minute mark if their box is empty (so they can be stacked)
+  CAMP_BOX: 520, CAMP_MAX_UNITS: 12, NEUTRAL_LEASH_TIME: 6, NEUTRAL_LEASH_DIST: 1800,
   RUNE_INTERVAL: 120, RUNE_FIRST: 60, RUNE_DURATION: 35,
   BOSS_FIRST: 300, BOSS_RESPAWN: 360,
   DAY_LENGTH: 300,              // seconds of day, then the same of night
-  VISION_DAY: 1700, VISION_NIGHT: 1000,
+  VISION_DAY: 1800, VISION_NIGHT: 800,
   FOUNTAIN_HEAL_PCT: 0.08, FOUNTAIN_MANA_PCT: 0.08, FOUNTAIN_RANGE: 1000,
   TOWER_GOLD: [0, 150, 190, 230, 270], // team gold per hero by tower tier
   BARRACKS_GOLD: 180,
+
+  // --- laning rules ---------------------------------------------------------
+  DENY_HP_PCT: 0.5,             // allied creeps below this health fraction can be attacked by their own heroes
+  DENY_XP_FACTOR: 0.5,          // share of the normal XP enemies get from a denied creep
+  DENY_GOLD_FACTOR: 0,          // share of the bounty paid to the denier
+  TOWER_DENY_HP_PCT: 0.1,
+  CREEP_AGGRO_RANGE: 500, CREEP_AGGRO_DURATION: 2.3, CREEP_AGGRO_COOLDOWN: 3,
+  BACKDOOR_RANGE: 900, BACKDOOR_REDUCTION: 0.5,   // tier 2+ structures take reduced damage with no enemy creeps nearby
+  GLYPH_DURATION: 7, GLYPH_COOLDOWN: 300,
+  BUYBACK_BASE: 200, BUYBACK_NETWORTH_DIV: 13, BUYBACK_COOLDOWN: 480,
+  COURIER_RESPAWN: 60, COURIER_KILL_GOLD: 30, STASH_SIZE: 12,
+  AEGIS_REVIVE: 5, AEGIS_DURATION: 300,
 };
 
 export const TEAM = { DAWN: 0, DUSK: 1, NEUTRAL: 2 };

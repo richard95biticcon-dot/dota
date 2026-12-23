@@ -25,14 +25,14 @@ export function makeCtx(world, caster, def, level, target, point, inst) {
   return { world, caster, def, level, v: levelValues(def, level), target, point: point || (target ? { x: target.x, y: target.y } : { x: caster.x, y: caster.y }), team: caster.team, color: def.color ?? 0xffffff, inst };
 }
 export function resolveMod(ctx, spec) {
-  const m = { id: spec.id, name: spec.name, debuff: !!spec.debuff, flags: spec.flags, color: ctx.color, dtype: spec.dtype, aura: spec.aura };
+  const m = { id: spec.id, name: spec.name, debuff: !!spec.debuff, flags: spec.flags, color: ctx.color, dtype: spec.dtype, aura: spec.aura, dispel: spec.dispel };
   if (spec.stats) { m.stats = {}; for (const k in spec.stats) m.stats[k] = R(ctx, spec.stats[k]); }
   for (const k of ['dps', 'hps', 'mps', 'shield']) if (spec[k] != null) m[k] = R(ctx, spec[k]);
   return m;
 }
-const enemyOf = ctx => u => !u.dead && u.team !== ctx.team && !u.isBuilding && !u.flags.invuln;
-const allyOf = ctx => u => !u.dead && u.team === ctx.team && !u.isBuilding;
-const filt = (ctx, e) => (e.team === 'ally' ? allyOf(ctx) : e.team === 'all' ? (u => !u.dead && !u.isBuilding) : enemyOf(ctx));
+const enemyOf = ctx => u => !u.dead && u.team !== ctx.team && !u.isBuilding && !u.flags.invuln && !u.noSpell;
+const allyOf = ctx => u => !u.dead && u.team === ctx.team && !u.isBuilding && !u.noSpell;
+const filt = (ctx, e) => (e.team === 'ally' ? allyOf(ctx) : e.team === 'all' ? (u => !u.dead && !u.isBuilding && !u.noSpell) : enemyOf(ctx));
 const tgt = (e, ctx) => (e.on === 'caster' ? ctx.caster : ctx.target);
 const forcedOk = (ctx, t) => t && !t.dead && !t.isBuilding && t.def.ms > 0 && !(t.team !== ctx.team && (t.flags.mimmune || t.flags.invuln));
 
@@ -44,7 +44,16 @@ const OPS = {
   mana(e, ctx) { const t = tgt(e, ctx); if (!t || t.dead) return; const a = R(ctx, e.amount); if (a < 0 && t.team !== ctx.team && t.flags.mimmune) return; t.mana = Math.max(0, Math.min(t.stats.maxMana, t.mana + a)); },
   mod(e, ctx) { const t = tgt(e, ctx); if (t && !t.dead) t.addMod(resolveMod(ctx, e.mod), ctx.caster, R(ctx, e.duration)); },
   self(e, ctx) { runEffects(e.effects, { ...ctx, target: ctx.caster }); },
-  dispel(e, ctx) { ctx.caster.dispel(); },
+  dispel(e, ctx) { const t = e.on === 'target' ? ctx.target : ctx.caster; if (t && !t.dead) { t.dispel(e.kind || 'basic'); ctx.world.fx({ t: 'ring', x: t.x, y: t.y, r: 150, color: 0xffffff, ally: true }); } },
+  // teleport scroll: lock on to the allied structure nearest the chosen point, then arrive beside it
+  tpStart(e, ctx) {
+    const c = ctx.caster, w = ctx.world, f = w.map.fountains[c.team]; let best = null, bd = 1e18;
+    for (const k of ['tower1', 'tower2', 'tower3', 'tower4', 'barracks', 'core', 'fountain']) for (const b of w.structs[c.team][k] || []) { if (b.dead) continue; const d = (b.x - ctx.point.x) ** 2 + (b.y - ctx.point.y) ** 2; if (d < bd) { bd = d; best = b; } }
+    if (best.kind === 'fountain') ctx.tp = { x: f.x + (c.team ? -250 : 250), y: f.y + (c.team ? 250 : -250) };
+    else { const a = Math.atan2(f.y - best.y, f.x - best.x) + (w.rng() - 0.5), r = best.radius + 160; ctx.tp = w.nav.nearestWalkable(best.x + Math.cos(a) * r, best.y + Math.sin(a) * r); }
+    w.fx({ t: 'telegraph', x: ctx.tp.x, y: ctx.tp.y, r: 150, life: 3, color: 0x80c0ff }); w.fx({ t: 'ring', x: c.x, y: c.y, r: 150, color: 0x80c0ff, ally: true });
+  },
+  tpEnd(e, ctx) { const c = ctx.caster, w = ctx.world; if (!ctx.tp) return; w.fx({ t: 'burst', x: c.x, y: c.y, r: 150, color: 0x80c0ff }); c.teleport(ctx.tp.x, ctx.tp.y); w.fx({ t: 'burst', x: c.x, y: c.y, r: 150, color: 0x80c0ff }); },
   recall(e, ctx) { const c = ctx.caster, f = ctx.world.map.fountains[c.team]; ctx.world.fx({ t: 'burst', x: c.x, y: c.y, r: 150, color: 0x80c0ff }); c.teleport(f.x + (c.team ? -250 : 250), f.y + (c.team ? 250 : -250)); ctx.world.fx({ t: 'burst', x: c.x, y: c.y, r: 150, color: 0x80c0ff }); },
   area(e, ctx) {
     const c = e.at === 'caster' ? ctx.caster : e.at === 'point' ? ctx.point : (ctx.target || ctx.point), r = R(ctx, e.radius), p = { x: c.x, y: c.y };
@@ -66,7 +75,7 @@ const OPS = {
   },
   projectile(e, ctx) {
     const c = ctx.caster, w = ctx.world;
-    if (e.kind === 'homing') { if (ctx.target) w.projectiles.push({ kind: 'homing', x: c.x, y: c.y, target: ctx.target, speed: e.speed, ctx, effects: e.effects, color: ctx.color, size: 26, src: c, team: c.team }); return; }
+    if (e.kind === 'homing') { if (ctx.target) w.projectiles.push({ kind: 'homing', born: ++w.seq, x: c.x, y: c.y, target: ctx.target, speed: e.speed, ctx, effects: e.effects, color: ctx.color, size: 26, src: c, team: c.team }); return; }
     let a = Math.atan2(ctx.point.y - c.y, ctx.point.x - c.x); if (ctx.point.x === c.x && ctx.point.y === c.y) a = c.facing;
     w.projectiles.push({ kind: 'linear', x: c.x, y: c.y, dx: Math.cos(a), dy: Math.sin(a), a, speed: e.speed, left: R(ctx, e.range), width: e.width, pierce: e.pierce, hit: new Set(), ctx, effects: e.effects, endEffects: e.endEffects, color: ctx.color, size: e.width / 2.4, shape: e.shape, src: c, team: c.team });
   },

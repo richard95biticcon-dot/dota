@@ -11,6 +11,7 @@ export const hex = c => '#' + (c ?? 0xffffff).toString(16).padStart(6, '0');
 const f1 = n => (Math.round(n * 10) / 10).toString(), f0 = n => Math.round(n).toString();
 const lv = (v, level) => (Array.isArray(v) ? v.map((x, i) => (i === level - 1 ? `<b>${x}</b>` : x)).join('/') : `<b>${v}</b>`);
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+export const keyName = c => (c || '').replace(/^Key|^Digit/, '').replace('Arrow', '').replace('Space', 'Spc') || '?';
 export const ico = (emoji, color) => `<div class="ico" style="--c:${hex(color)}"><span>${emoji}</span></div>`;
 
 export function descHtml(def, level) {
@@ -53,8 +54,8 @@ export class Hud {
     this.root.innerHTML = `
       <div id="topbar"><div class="team t0"></div><div id="clock"><div id="score"><b class="s0">0</b><span id="time">0:00</span><b class="s1">0</b></div><div id="daynight"></div></div><div class="team t1"></div></div>
       <div id="killfeed"></div><div id="announce"></div><div id="msg"></div><div id="inspect" class="hidden"></div>
-      <div id="respawn" class="hidden"></div>
-      <div id="mmwrap"><canvas id="minimap" width="236" height="236"></canvas></div>
+      <div id="respawn" class="hidden"></div><button id="buyback" class="hidden"></button>
+      <div id="mmwrap"><canvas id="minimap" width="236" height="236"></canvas><button id="glyph" title="Fortify: all your structures are invulnerable for a few seconds"></button></div>
       <div id="buffs"></div>
       <div id="panel">
         <div id="pport"><img src="${this.portraits[me.def.id] || ''}"><div id="plevel">1</div></div>
@@ -64,7 +65,7 @@ export class Hud {
           <div id="pstats"></div>
         </div>
         <div id="abils"></div>
-        <div id="pright"><div id="items"></div><div id="goldrow"><span id="gold">600</span><button id="shopbtn">Shop <kbd>B</kbd></button></div></div>
+        <div id="pright"><div id="items"></div><div id="stash"></div><div id="goldrow"><span id="gold">600</span><button id="shopbtn">Shop <kbd>B</kbd></button></div></div>
       </div>
       <div id="shop" class="hidden"></div><div id="scoreboard" class="hidden"></div>
       <div id="hint">F1 controls · Esc menu</div>`;
@@ -78,24 +79,25 @@ export class Hud {
     }
     // abilities
     this.abEls = me.abilities.map((ab, i) => {
-      const e = el('div', 'ab', `${ico(ab.def.icon, ab.def.color)}<div class="cd"></div><div class="cdt"></div><kbd>${ab.def.key}</kbd><span class="mana"></span><div class="pips"></div><button class="plus">+</button>`);
+      const e = el('div', 'ab', `${ico(ab.def.icon, ab.def.color)}<div class="cd"></div><div class="cdt"></div><kbd>${ab.def.key}</kbd><span class="mana"></span><div class="pips"></div><button class="plus">+</button>`.replace(`<kbd>${ab.def.key}</kbd>`, `<kbd>${keyName(g.settings.keys['qwer'[i]])}</kbd>`));
       e.onmousedown = ev => { ev.stopPropagation(); if (ev.target.classList.contains('plus')) g.levelUp(i); else g.useAbility(ab); };
       this.hoverTip(e, () => abilityTip(ab.def, ab.level), () => (ab.level ? g.hero.castRange(ab) : abilityStat(ab.def, 'castRange', 1)));
       $('#abils').append(e); return { e, cd: $('.cd', e), cdt: $('.cdt', e), mana: $('.mana', e), pips: $('.pips', e) };
     });
     this.itEls = [0, 1, 2, 3, 4, 5].map(i => {
-      const e = el('div', 'it', `<div class="slot"></div><div class="cd"></div><div class="cdt"></div><kbd>${i + 1}</kbd><span class="ch"></span>`);
+      const e = el('div', 'it', `<div class="slot"></div><div class="cd"></div><div class="cdt"></div><kbd>${keyName(g.settings.keys['i' + (i + 1)])}</kbd><span class="ch"></span>`);
       e.onmousedown = ev => { ev.stopPropagation(); const it = g.hero.items[i]; if (!it) return; if (ev.button === 2) { const err = w.sellItem(g.hero, i); if (err) g.error(err); else { this.msg(`Sold ${it.item.name}`, '#ffd84a'); this.sfx.play('buy'); } } else g.useAbility(it); };
       e.oncontextmenu = ev => ev.preventDefault();
       this.hoverTip(e, () => { const it = g.hero.items[i]; return it ? itemTip(it.item) + '<div class="tt-type">Right-click to sell near the Wellspring</div>' : 'Empty slot'; }, () => { const it = g.hero.items[i]; return it && it.def ? it.def.castRange || 0 : 0; });
       $('#items').append(e); return { e, slot: $('.slot', e), cd: $('.cd', e), cdt: $('.cdt', e), ch: $('.ch', e) };
     });
     this.hoverTip($('#pstats'), () => statSheet(g.hero)); this.hoverTip($('#pport'), () => statSheet(g.hero));
-    $('#shopbtn').onclick = () => this.toggleShop();
+    $('#shopbtn').onclick = () => this.toggleShop(); $('#glyph').onclick = () => g.glyph(); $('#buyback').onclick = () => g.buyback();
     this.buildShop(); this.buildMinimap();
     for (const id of ['panel', 'shop', 'mmwrap', 'topbar', 'scoreboard']) $('#' + id).addEventListener('contextmenu', e => e.preventDefault());
     this.resize(); addEventListener('resize', (this._rs = () => this.resize()));
   }
+  relabel() { if (!this.g || !this.abEls) return; const K = this.g.settings.keys; this.abEls.forEach((o, i) => { const k = $('kbd', o.e); if (k) k.textContent = keyName(K['qwer'[i]]); }); this.itEls.forEach((o, i) => { $('kbd', o.e).textContent = keyName(K['i' + (i + 1)]); }); }
   detach() { this.root.classList.add('hidden'); this.ov.classList.add('hidden'); removeEventListener('resize', this._rs); this.hideTip(); for (const id of ['pause', 'help', 'end']) $('#' + id).classList.add('hidden'); }
   resize() { const d = Math.min(devicePixelRatio || 1, 1.5); this.ov.width = innerWidth * d; this.ov.height = innerHeight * d; this.dpr = d; }
 
@@ -136,19 +138,21 @@ export class Hud {
     c.putImageData(id, 0, 0);
     const toWorld = e => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * M, y: ((e.clientY - r.top) / r.height) * M }; };
     let drag = false;
-    cv.onmousedown = e => { const p = toWorld(e); if (e.button === 2) { g.moveTo(p.x, p.y); g.fx.marker(p.x, p.y, 0x60ff80); } else { drag = true; g.cam.lock = false; g.cam.x = p.x; g.cam.y = p.y + 300; } e.stopPropagation(); e.preventDefault(); };
+    cv.onmousedown = e => { const p = toWorld(e); if (!g.minimapClick(p, e.button, e.shiftKey)) { drag = true; g.cam.lock = false; g.cam.x = p.x; g.cam.y = p.y + 300; } e.stopPropagation(); e.preventDefault(); };
     cv.onmousemove = e => { if (drag && e.buttons & 1) { const p = toWorld(e); g.cam.x = p.x; g.cam.y = p.y + 300; } else drag = false; };
     this.corner = [new THREE.Vector2(-1, 1), new THREE.Vector2(1, 1), new THREE.Vector2(1, -1), new THREE.Vector2(-1, -1)]; this.ray = new THREE.Raycaster(); this.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); this.v3 = new THREE.Vector3();
   }
   drawMinimap() {
     const g = this.g, w = g.world, c = this.mm, N = this.mmN, k = N / C.MAP, t = g.team;
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.drawImage(this.mmBg, 0, 0);
-    c.globalCompositeOperation = 'multiply'; c.globalAlpha = 0.6; c.drawImage(g.gfx.fowCanvas, 0, 0, N, N); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    c.globalCompositeOperation = 'multiply'; c.globalAlpha = 0.5; c.drawImage(g.gfx.fowCanvas, 0, 0, N, N); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
     for (const u of w.units) {
       if (u.dead || u.isHero || !(u.isBuilding || w.canSee(t, u))) continue;
       const x = u.x * k, y = u.y * k; c.fillStyle = u.team === TEAM.NEUTRAL ? '#e0c060' : TEAM_CSS[u.team];
       if (u.isBuilding) { const s = u.kind === 'core' ? 9 : u.kind === 'tower' ? 6 : 5; c.fillRect(x - s / 2, y - s / 2, s, s); c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(x - s / 2, y - s / 2, s, s); }
       else if (u.kind === 'boss') { c.beginPath(); c.arc(x, y, 4, 0, 6.3); c.fillStyle = '#d050ff'; c.fill(); }
+      else if (u.kind === 'ward') { c.fillStyle = u.def.truesight ? '#60c0ff' : '#ffe060'; c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x + 3, y); c.lineTo(x, y + 4); c.lineTo(x - 3, y); c.fill(); }
+      else if (u.kind === 'courier') { c.fillStyle = '#fff'; c.fillRect(x - 1.5, y - 1.5, 3, 3); }
       else c.fillRect(x - 1, y - 1, 2.4, 2.4);
     }
     w.runes.forEach(r => { if (r.type) { c.fillStyle = '#7ff'; c.beginPath(); c.arc(r.x * k, r.y * k, 2.5, 0, 6.3); c.fill(); } });
@@ -177,8 +181,8 @@ export class Hud {
     sb.innerHTML = this.scoreTable(this.g.world, this.g.team);
   }
   scoreTable(w, myTeam, final) {
-    const mins = Math.max(0.5, w.time / 60), row = h => `<tr class="${h.isPlayer ? 'me' : ''}"><td><img src="${this.portraits[h.def.id] || ''}"></td><td style="color:${TEAM_CSS[h.team]}">${h.def.name}${h.isPlayer ? ' (you)' : ''}</td><td>${h.level}</td><td>${h.kills} / ${h.deaths} / ${h.assists}</td><td>${h.lastHits}</td><td>${final || h.team === myTeam ? Math.round(h.goldEarned / mins) : '—'}</td><td>${Math.round(h.heroDmg)}</td><td class="its">${h.items.filter(Boolean).map(i => `<span title="${i.item.name}">${i.item.icon}</span>`).join('')}</td><td>${h.dead ? Math.ceil(h.respawnAt - w.time) + 's' : ''}</td></tr>`;
-    const head = '<tr><th></th><th>Hero</th><th>Lvl</th><th>K / D / A</th><th>LH</th><th>GPM</th><th>Hero dmg</th><th>Items</th><th></th></tr>';
+    const mins = Math.max(0.5, w.time / 60), row = h => `<tr class="${h.isPlayer ? 'me' : ''}"><td><img src="${this.portraits[h.def.id] || ''}"></td><td style="color:${TEAM_CSS[h.team]}">${h.def.name}${h.isPlayer ? ' (you)' : ''}</td><td>${h.level}</td><td>${h.kills} / ${h.deaths} / ${h.assists}</td><td>${h.lastHits} / ${h.denies}</td><td>${final || h.team === myTeam ? Math.round(h.goldEarned / mins) : '—'}</td><td>${Math.round(h.heroDmg)}</td><td class="its">${h.items.filter(Boolean).map(i => `<span title="${i.item.name}">${i.item.icon}</span>`).join('')}</td><td>${h.dead ? Math.ceil(h.respawnAt - w.time) + 's' : ''}</td></tr>`;
+    const head = '<tr><th></th><th>Hero</th><th>Lvl</th><th>K / D / A</th><th>LH / DN</th><th>GPM</th><th>Hero dmg</th><th>Items</th><th></th></tr>';
     return [0, 1].map(t => `<div class="sb-t" style="color:${TEAM_CSS[t]}">${['Dawn Covenant', 'Dusk Legion'][t]} — ${w.score[t]} kills</div><table>${head}${w.heroes.filter(h => h.team === t).map(row).join('')}</table>`).join('');
   }
   // modal handling
@@ -207,7 +211,7 @@ export class Hud {
     set($('.bar.mp i'), 'width', (s.maxMana ? me.mana / s.maxMana : 0) * 100 + '%'); set($('.bar.mp span'), 'text', `${Math.floor(me.mana)} / ${f0(s.maxMana)}  (+${f1(s.manaRegen)})`);
     set($('.bar.xp i'), 'width', (me.level >= C.MAX_LEVEL ? 100 : (me.xp / me.xpToNext()) * 100) + '%');
     const pa = me.def.primary;
-    set($('#pstats'), 'html', `<span title="Attack damage">⚔ ${f0(s.dmgMin)}–${f0(s.dmgMax)}</span><span title="Armor">🛡 ${f1(s.armor)}</span><span title="Move speed">👟 ${f0(s.ms)}</span><span title="Seconds per attack">⏱ ${s.attackInterval.toFixed(2)}s</span><span class="${pa === 'str' ? 'pa' : ''}" style="color:#ff8a7a">STR ${f0(s.str)}</span><span class="${pa === 'agi' ? 'pa' : ''}" style="color:#8ae07a">AGI ${f0(s.agi)}</span><span class="${pa === 'int' ? 'pa' : ''}" style="color:#7ac0ff">INT ${f0(s.int)}</span><span title="K / D / A">☠ ${me.kills}/${me.deaths}/${me.assists} · LH ${me.lastHits}</span>`);
+    set($('#pstats'), 'html', `<span title="Attack damage">⚔ ${f0(s.dmgMin)}–${f0(s.dmgMax)}</span><span title="Armor">🛡 ${f1(s.armor)}</span><span title="Move speed">👟 ${f0(s.ms)}</span><span title="Seconds per attack">⏱ ${s.attackInterval.toFixed(2)}s</span><span class="${pa === 'str' ? 'pa' : ''}" style="color:#ff8a7a">STR ${f0(s.str)}</span><span class="${pa === 'agi' ? 'pa' : ''}" style="color:#8ae07a">AGI ${f0(s.agi)}</span><span class="${pa === 'int' ? 'pa' : ''}" style="color:#7ac0ff">INT ${f0(s.int)}</span><span title="Kills / deaths / assists · last hits / denies">☠ ${me.kills}/${me.deaths}/${me.assists} · ${me.lastHits}/${me.denies}</span>`);
     set($('#gold'), 'text', Math.floor(me.gold));
     this.abEls.forEach((o, i) => {
       const ab = me.abilities[i], d = ab.def, cost = me.manaCost(ab), tg = g.targeting && g.targeting.inst === ab;
@@ -223,12 +227,17 @@ export class Hud {
     });
     // buffs
     set($('#buffs'), 'html', me.mods.filter(m => m.name).map(m => `<div class="bf ${m.debuff ? 'de' : ''}" style="--c:${hex(m.color)}">${m.name}${m.aura ? '' : ` <b>${Math.max(0, m.expires - w.time).toFixed(0)}s</b>`}${m.shield > 0 ? ` <b>${Math.round(m.shield)}</b>` : ''}</div>`).join(''));
+    // stash, courier, fortify, buyback
+    const cargo = me.courier && !me.courier.dead ? me.courier.cargo : [], cs = !me.courier || me.courier.dead ? 'courier down' : me.courier.state === 'out' ? 'courier on its way' : me.courier.state === 'back' ? 'courier returning' : '';
+    set($('#stash'), 'html', me.stash.length || cargo.length || cs ? `<span>${cargo.length ? '🕊' : 'Stash'}</span>${[...cargo, ...me.stash].map(i => `<i title="${i.item.name}">${i.item.icon}</i>`).join('')}<em>${cs}</em>` : '');
+    const gl = w.glyphReady[g.team] - w.time; set($('#glyph'), 'text', gl > 0 ? `Fortify ${Math.ceil(gl)}s` : `Fortify [${keyName(g.settings.keys.glyph)}]`); set($('#glyph'), 'cls', gl > 0 ? 'oncd' : '');
+    const bb = $('#buyback'); if (me.dead && !me.revivePos) { const cost = w.buybackCost(me), cdl = me.buybackReady - w.time; bb.classList.remove('hidden'); set(bb, 'text', cdl > 0 ? `Buyback ready in ${Math.ceil(cdl)}s` : `Buyback — ${cost} gold [${keyName(g.settings.keys.buyback)}]`); set(bb, 'cls', cdl > 0 || me.gold < cost ? 'no' : ''); } else bb.classList.add('hidden');
     // respawn overlay
     const rs = $('#respawn'); if (me.dead) { rs.classList.remove('hidden'); set(rs, 'html', `<b>${Math.max(0, Math.ceil(me.respawnAt - w.time))}</b><span>Respawning… you can shop while you wait (B)</span>`); } else rs.classList.add('hidden');
     // shop state
     if (!$('#shop').classList.contains('hidden')) {
-      const can = w.canShop(me); set($('#shopnote'), 'text', can ? `Gold: ${Math.floor(me.gold)}` : 'Out of range — return to your Wellspring (or shop while dead)');
-      for (const o of this.shopEls) { const p = w.priceFor(me, o.it.id); set(o.cost, 'text', p); set(o.e, 'cls', 'si' + (me.gold >= p && can ? ' ok' : '') + (me.items.some(i => i && i.item.id === o.it.id) ? ' own' : '')); }
+      const can = w.canShop(me); set($('#shopnote'), 'text', can ? `Gold: ${Math.floor(me.gold)}` : `Gold: ${Math.floor(me.gold)} · away from base: purchases go to your stash and the courier delivers`);
+      for (const o of this.shopEls) { const p = w.priceFor(me, o.it.id); set(o.cost, 'text', p); set(o.e, 'cls', 'si' + (me.gold >= p ? ' ok' : '') + (me.items.some(i => i && i.item.id === o.it.id) ? ' own' : '')); }
     }
     if (!$('#scoreboard').classList.contains('hidden')) $('#scoreboard').innerHTML = this.scoreTable(w, g.team);
     // inspect
@@ -263,6 +272,7 @@ export class Hud {
       c.globalAlpha = k > 0.6 ? 1 - (k - 0.6) / 0.4 : 1; c.font = `700 ${t.size}px Inter, sans-serif`; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.9)'; c.strokeText(t.str, sx, sy); c.fillStyle = t.color; c.fillText(t.str, sx, sy);
     }
     c.globalAlpha = 1;
+    if (g.learn && !me.skillPoints) g.learn = null;
     document.body.style.cursor = g.targeting ? 'crosshair' : g.hover && g.hover.team !== g.team ? 'pointer' : 'default';
   }
 }

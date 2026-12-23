@@ -5,13 +5,16 @@ import { Gfx } from './render/scene.js';
 import { buildHero } from './render/models.js';
 import { HEROES, HERO_BY_ID } from './data/heroes.js';
 import { C, TEAM_CSS } from './data/constants.js';
-import { Hud, $, el, hex, ico, descHtml } from './ui/hud.js';
+import { Hud, $, el, hex, ico, descHtml, keyName } from './ui/hud.js';
 import { Game } from './game.js';
 import { Sfx } from './audio.js';
 
 const Q = new URLSearchParams(location.search);
 const store = { get() { try { return JSON.parse(localStorage.getItem('veilbreak') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('veilbreak', JSON.stringify(v)); } catch { /* storage unavailable */ } } };
-const settings = { quality: 'high', volume: 0.5, edgePan: true, quickcast: false, difficulty: 1, lane: 'mid', team: 0, hero: 'krag', ...store.get() };
+const DEFAULT_KEYS = { q: 'KeyQ', w: 'KeyW', e: 'KeyE', r: 'KeyR', i1: 'Digit1', i2: 'Digit2', i3: 'Digit3', i4: 'Digit4', i5: 'Digit5', i6: 'Digit6', attack: 'KeyA', stop: 'KeyS', hold: 'KeyH', learn: 'KeyO', shop: 'KeyB', score: 'Tab', center: 'Space', lock: 'KeyY', glyph: 'KeyJ', buyback: 'KeyN', pause: 'KeyP', mute: 'KeyM' };
+const KEY_LABELS = { q: 'Ability 1', w: 'Ability 2', e: 'Ability 3', r: 'Ultimate', i1: 'Item 1', i2: 'Item 2', i3: 'Item 3', i4: 'Item 4', i5: 'Item 5', i6: 'Item 6', attack: 'Attack-move', stop: 'Stop', hold: 'Hold position', learn: 'Learn ability', shop: 'Shop', score: 'Scoreboard', center: 'Centre camera', lock: 'Camera lock', glyph: 'Fortify', buyback: 'Buyback', pause: 'Pause', mute: 'Mute' };
+const saved = store.get();
+const settings = { quality: 'high', volume: 0.5, edgePan: true, quickcast: false, autoAttack: 1, rightClickDeny: true, camSpeed: 1, difficulty: 1, lane: 'mid', team: 0, hero: 'krag', ...saved, keys: { ...DEFAULT_KEYS, ...(saved.keys || {}) } };
 if (Q.get('q')) settings.quality = Q.get('q');
 const sfx = new Sfx(); sfx.setVol(settings.volume);
 let gfx = null, game = null, last = performance.now(), lastCfg = null;
@@ -43,7 +46,7 @@ function showMenu() {
   const groups = [['str', 'Strength', '#ff8a7a'], ['agi', 'Agility', '#8ae07a'], ['int', 'Intelligence', '#7ac0ff']];
   m.innerHTML = `<div class="left"><div class="logo">VEILBREAK</div><div class="tag">5 v 5 · THREE LANES · ONE HEARTSTONE — choose your champion</div>
     ${groups.map(([k, n, c]) => `<div class="grp" style="color:${c}">${n}</div><div class="hgrid">${HEROES.filter(h => h.primary === k).map(h => `<div class="hc" data-id="${h.id}" style="--c:${hex(h.color)}"><img src="${portraits[h.id] || ''}" alt=""><b>${h.name}</b></div>`).join('')}</div>`).join('')}
-    <p style="color:#6f7a8c;margin-top:18px;max-width:640px">Right-click to move and attack · Q W E R abilities · 1–6 items · B shop · Tab scoreboard · F1 all controls. Destroy the enemy towers lane by lane, then shatter their Heartstone.</p></div>
+    <p style="color:#6f7a8c;margin-top:18px;max-width:640px">Right-click to move and attack · Shift queues orders · Q W E R abilities · 1–6 items · B shop · Tab scoreboard · F1 all controls. Destroy the enemy towers lane by lane, then shatter their Heartstone.</p></div>
     <div class="detail" id="detail"></div>`;
   for (const c of m.querySelectorAll('.hc')) c.onclick = () => { settings.hero = c.dataset.id; sfx.play('ui'); renderDetail(); };
   renderDetail();
@@ -87,17 +90,40 @@ function startMatch(cfg, again) {
 
 // ------------------------------------------------------------------ static modals
 $('#help').innerHTML = `<div class="card"><h2>Controls</h2><div class="keys">
-  ${[['Right-click', 'Move · attack the unit under the cursor'], ['Q W E R', 'Abilities (press again or Alt+key to self-cast ally spells)'], ['Ctrl + Q/W/E/R', 'Spend a skill point (or click the + above an ability)'], ['1 – 6', 'Use items · right-click an item to sell near the Wellspring'], ['A then click', 'Attack-move'], ['S / H', 'Stop / hold position'], ['B', 'Shop (buy near your Wellspring or while dead)'], ['Tab', 'Scoreboard'], ['Space', 'Centre and lock camera on your hero'], ['Y', 'Toggle camera lock'], ['Arrows / screen edge', 'Pan camera'], ['Mouse wheel', 'Zoom'], ['Minimap', 'Left-click to look · right-click to move'], ['Left-click a unit', 'Inspect its stats'], ['M / P / Esc', 'Mute · pause · menu']].map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join('')}
+  ${[['Right-click', 'Move · attack an enemy · deny an allied creep below half health'], ['Shift + any order', 'Queue it after the current action (moves, attacks, spells, items)'], ['Q W E R', 'Abilities (press again or Alt+key to self-cast ally spells)'], ['O then Q/W/E/R', 'Spend a skill point (or click the + above an ability). Ctrl+key also works, but Ctrl+W closes a browser tab'], ['1 – 6', 'Use items · right-click an item to sell near the Wellspring'], ['A then click', 'Attack-move, or force-attack the unit you click'], ['S / H', 'Stop / hold position. A new order during an attack or cast recovery cancels the animation'], ['B', 'Shop. Away from base, purchases go to your stash and the courier flies them to you'], ['Gate Scroll', 'Target a friendly structure (minimap works) · press its key twice to go home'], ['J / N', 'Fortify your structures · buy back while dead'], ['Tab', 'Scoreboard'], ['Space / Y', 'Centre and lock camera · toggle camera lock'], ['Arrows / screen edge / wheel', 'Pan and zoom the camera'], ['Minimap', 'Left-click to look · right-click to move'], ['Left-click a unit', 'Inspect its stats'], ['M / P / Esc', 'Mute · pause · menu (key bindings and options are in the pause menu)']].map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join('')}
   </div><button id="helpx">Close</button></div>`;
 $('#helpx').onclick = () => hud.toggleHelp();
 $('#pause').innerHTML = `<div class="card"><h2>Paused</h2><div class="col"><button id="p-resume">Resume</button><button id="p-help">Controls</button>
   <label>Volume <input id="p-vol" type="range" min="0" max="1" step="0.05" value="${settings.volume}"></label>
-  <label>Edge-of-screen camera pan <input id="p-edge" type="checkbox" ${settings.edgePan ? 'checked' : ''}></label>
+  <label>Auto-attack <select id="p-auto"><option value="0">Never</option><option value="1">Standard (not after Stop)</option><option value="2">Always</option></select></label>
   <label>Quick cast (cast at cursor on key press) <input id="p-quick" type="checkbox" ${settings.quickcast ? 'checked' : ''}></label>
+  <label>Right-click denies allied creeps <input id="p-deny" type="checkbox" ${settings.rightClickDeny ? 'checked' : ''}></label>
+  <label>Edge-of-screen camera pan <input id="p-edge" type="checkbox" ${settings.edgePan ? 'checked' : ''}></label>
+  <label>Camera pan speed <input id="p-cam" type="range" min="0.5" max="2" step="0.1" value="${settings.camSpeed}"></label>
+  <details><summary>Key bindings (click a key, then press the new one)</summary><div class="kb" id="p-keys"></div><button id="p-keyreset">Reset to defaults</button></details>
   <button id="p-full">Toggle fullscreen</button><button id="p-restart">Restart match</button><button id="p-menu">Quit to hero select</button></div></div>`;
+const save = () => store.set(settings);
 $('#p-resume').onclick = () => hud.togglePause(); $('#p-help').onclick = () => hud.toggleHelp();
-$('#p-vol').oninput = e => { settings.volume = +e.target.value; sfx.setVol(settings.volume); store.set(settings); };
-$('#p-edge').onchange = e => { settings.edgePan = e.target.checked; store.set(settings); }; $('#p-quick').onchange = e => { settings.quickcast = e.target.checked; store.set(settings); };
+$('#p-vol').oninput = e => { settings.volume = +e.target.value; sfx.setVol(settings.volume); save(); };
+$('#p-auto').value = String(settings.autoAttack); $('#p-auto').onchange = e => { settings.autoAttack = +e.target.value; save(); };
+$('#p-edge').onchange = e => { settings.edgePan = e.target.checked; save(); }; $('#p-quick').onchange = e => { settings.quickcast = e.target.checked; save(); };
+$('#p-deny').onchange = e => { settings.rightClickDeny = e.target.checked; save(); }; $('#p-cam').oninput = e => { settings.camSpeed = +e.target.value; save(); };
+function renderKeys() {
+  const box = $('#p-keys'); box.innerHTML = '';
+  for (const a in DEFAULT_KEYS) {
+    const b = el('button', '', keyName(settings.keys[a])); box.append(el('span', '', KEY_LABELS[a]), b);
+    b.onclick = () => {
+      b.classList.add('wait'); b.textContent = '…';
+      const grab = e => {
+        e.preventDefault(); e.stopImmediatePropagation(); removeEventListener('keydown', grab, true);
+        if (e.code !== 'Escape') { const other = Object.keys(settings.keys).find(k => settings.keys[k] === e.code); if (other) settings.keys[other] = settings.keys[a]; settings.keys[a] = e.code; save(); hud.relabel(); }
+        renderKeys();
+      };
+      addEventListener('keydown', grab, true);
+    };
+  }
+}
+renderKeys(); $('#p-keyreset').onclick = () => { settings.keys = { ...DEFAULT_KEYS }; save(); hud.relabel(); renderKeys(); };
 $('#p-full').onclick = () => { try { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())?.catch(() => {}); } catch { /* not allowed here */ } };
 $('#p-restart').onclick = () => { $('#pause').classList.add('hidden'); startMatch(lastCfg, true); }; $('#p-menu').onclick = () => { $('#pause').classList.add('hidden'); showMenu(); };
 

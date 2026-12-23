@@ -29,62 +29,86 @@ export class Game {
     on(window, 'mousemove', e => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.inside = true; this.mouse.ui = e.target !== cv; });
     on(document, 'mouseleave', () => { this.mouse.inside = false; });
     on(cv, 'contextmenu', e => e.preventDefault());
-    on(cv, 'mousedown', e => { this.sfx.ctx(); this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.updateMouse(); if (e.button === 2) this.rightClick(); else if (e.button === 0) this.leftClick(); e.preventDefault(); });
+    on(cv, 'mousedown', e => { this.sfx.ctx(); this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.ui = false; this.updateMouse(); if (e.button === 2) this.rightClick(e.shiftKey); else if (e.button === 0) this.leftClick(false, e.shiftKey); e.preventDefault(); });
     on(cv, 'wheel', e => { this.cam.dist = Math.min(46, Math.max(15, this.cam.dist + Math.sign(e.deltaY) * 2.5)); e.preventDefault(); }, { passive: false });
-    on(window, 'keydown', e => this.keyDown(e)); on(window, 'keyup', e => { this.keys[e.code] = false; if (e.code === 'Tab') this.hud.scoreboard(false); });
+    on(window, 'keydown', e => this.keyDown(e)); on(window, 'keyup', e => { this.keys[e.code] = false; if (this.act(e.code) === 'score') this.hud.scoreboard(false); });
     on(window, 'blur', () => { this.keys = {}; this.mouse.inside = false; });
     on(window, 'resize', () => this.gfx.resize());
   }
+  act(code) { const K = this.settings.keys; for (const k in K) if (K[k] === code) return k; return null; }
   keyDown(e) {
     if (e.repeat && !e.code.startsWith('Arrow')) { if (e.code === 'Tab' || e.code === 'Space') e.preventDefault(); return; }
     this.keys[e.code] = true; this.sfx.ctx();
-    const k = e.code, h = this.hero, slot = { KeyQ: 0, KeyW: 1, KeyE: 2, KeyR: 3 }[k], item = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 }[k];
+    const k = e.code, h = this.hero;
     if (this.hud.modalKey(k)) { e.preventDefault(); return; }
-    if (slot !== undefined) { if (e.ctrlKey || e.altKey && e.shiftKey) this.levelUp(slot); else this.useAbility(h.abilities[slot], e.altKey); e.preventDefault(); return; }
-    if (item !== undefined) { this.useAbility(h.items[item], e.altKey); e.preventDefault(); return; }
-    switch (k) {
-      case 'KeyA': if (!h.dead) this.targeting = { amove: true }; break;
-      case 'KeyS': if (!h.dead) { h.setOrder({ t: 'idle' }); this.targeting = null; } break;
-      case 'KeyH': if (!h.dead) h.setOrder({ t: 'hold' }); break;
-      case 'KeyB': this.hud.toggleShop(); break;
-      case 'KeyY': this.cam.lock = !this.cam.lock; this.hud.msg(this.cam.lock ? 'Camera locked to hero' : 'Camera unlocked', '#9cf'); break;
-      case 'Space': this.cam.lock = true; e.preventDefault(); break;
-      case 'Tab': this.hud.scoreboard(true); e.preventDefault(); break;
-      case 'KeyM': this.sfx.on = !this.sfx.on; this.hud.msg(this.sfx.on ? 'Sound on' : 'Sound muted', '#9cf'); break;
-      case 'KeyP': this.hud.togglePause(); break;
-      case 'F1': this.hud.toggleHelp(); e.preventDefault(); break;
-      case 'Escape': if (this.targeting) this.targeting = null; else this.hud.escape(); break;
+    if (k === 'Escape') { if (this.targeting || this.learn) this.targeting = this.learn = null; else this.hud.escape(); return; }
+    if (k === 'F1') { this.hud.toggleHelp(); e.preventDefault(); return; }
+    const a = this.act(k); if (!a) return;
+    e.preventDefault();
+    const slot = { q: 0, w: 1, e: 2, r: 3 }[a], item = { i1: 0, i2: 1, i3: 2, i4: 3, i5: 4, i6: 5 }[a];
+    if (slot !== undefined) { if (e.ctrlKey || this.learn) { this.levelUp(slot); this.learn = null; } else this.useAbility(h.abilities[slot], e.altKey, e.shiftKey); return; }
+    if (item !== undefined) { this.useAbility(h.items[item], e.altKey, e.shiftKey); return; }
+    switch (a) {
+      case 'attack': if (!h.dead) this.targeting = { amove: true }; break;
+      case 'stop': if (!h.dead) { h.setOrder({ t: 'idle', noAuto: true }); this.targeting = null; } break;
+      case 'hold': if (!h.dead) h.setOrder({ t: 'hold' }); break;
+      case 'learn': if (h.skillPoints > 0) { this.learn = true; this.hud.msg('Learn: press an ability key', '#ffe070'); } break;
+      case 'shop': this.hud.toggleShop(); break;
+      case 'lock': this.cam.lock = !this.cam.lock; this.hud.msg(this.cam.lock ? 'Camera locked to hero' : 'Camera unlocked', '#9cf'); break;
+      case 'center': this.cam.lock = true; break;
+      case 'score': this.hud.scoreboard(true); break;
+      case 'mute': this.sfx.on = !this.sfx.on; this.hud.msg(this.sfx.on ? 'Sound on' : 'Sound muted', '#9cf'); break;
+      case 'pause': this.hud.togglePause(); break;
+      case 'glyph': this.glyph(); break;
+      case 'buyback': this.buyback(); break;
     }
   }
+  glyph() { const err = this.world.useGlyph(this.team); if (err) this.error(err); }
+  buyback() { const err = this.world.buyback(this.hero); if (err) this.error(err); }
   levelUp(slot) { if (this.hero.levelUp(slot)) this.sfx.play('ui'); }
-  useAbility(inst, self) {
+  // self = cast on yourself, queued = shift held (runs after the current action)
+  useAbility(inst, self, queued) {
     const h = this.hero; if (!inst || !inst.def || h.dead) return;
     const def = inst.def;
     if (def.type === 'passive') return;
     const err = h.castError(inst); if (err) return this.error(err);
-    if (def.type === 'none') { const e2 = h.issueCast(inst); if (e2) this.error(e2); this.targeting = null; return; }
-    const selfOk = def.type === 'unit' && def.team !== 'enemy';
-    if (selfOk && (self || (this.targeting && this.targeting.inst === inst))) { const e2 = h.issueCast(inst, h); if (e2) this.error(e2); this.targeting = null; return; }
-    if (this.settings.quickcast) { this.targeting = { inst }; this.leftClick(true); return; }
+    const done = e2 => { if (e2) this.error(e2); this.targeting = null; };
+    if (def.type === 'none') return done(h.issueCast(inst, null, null, queued));
+    const again = this.targeting && this.targeting.inst === inst;
+    if (def.type === 'unit' && def.team !== 'enemy' && (self || again)) return done(h.issueCast(inst, h, null, queued));
+    if (def.ai === 'tp' && again) return done(h.issueCast(inst, null, this.map.fountains[this.team], queued));   // double-tap: go home
     this.targeting = { inst };
+    if (this.settings.quickcast) this.leftClick(true, queued);
   }
   error(t) { this.hud.msg(t, '#ff6a5a'); this.sfx.play('error'); }
-  leftClick(quick) {
+  attackable(t) { return t && !t.dead && (t.team !== this.team || this.hero.canDeny(t)); }
+  leftClick(quick, queued) {
     const h = this.hero, T = this.targeting;
     if (!T) { this.inspect = this.hover && this.hover !== h ? this.hover : null; return; }
     this.targeting = null; if (h.dead) return;
-    if (T.amove) { if (this.hover && this.hover.team !== this.team) { h.setOrder({ t: 'attack', target: this.hover }); this.fx.marker(this.hover.x, this.hover.y, 0xff4040); } else { h.setOrder({ t: 'amove', x: this.mouse.gx, y: this.mouse.gy }); this.fx.marker(this.mouse.gx, this.mouse.gy, 0xff8040); } return; }
+    if (T.amove) {
+      if (this.attackable(this.hover)) { h.setOrder({ t: 'attack', target: this.hover }, queued); this.fx.marker(this.hover.x, this.hover.y, 0xff4040); }
+      else { h.setOrder({ t: 'amove', x: this.mouse.gx, y: this.mouse.gy }, queued); this.fx.marker(this.mouse.gx, this.mouse.gy, 0xff8040); }
+      return;
+    }
     const def = T.inst.def; let err;
-    if (def.type === 'unit') { const t = this.hover; if (!t) { if (!quick) this.targeting = T; return this.error('Select a target'); } err = h.issueCast(T.inst, t); }
-    else err = h.issueCast(T.inst, null, { x: this.mouse.gx, y: this.mouse.gy });
+    if (def.type === 'unit') { const t = this.hover; if (!t) { if (!quick) this.targeting = T; return this.error('Select a target'); } err = h.issueCast(T.inst, t, null, queued); }
+    else err = h.issueCast(T.inst, null, { x: this.mouse.gx, y: this.mouse.gy }, queued);
     if (err) this.error(err);
   }
-  rightClick() {
+  rightClick(queued) {
     const h = this.hero; if (this.targeting) { this.targeting = null; return; }
     if (h.dead) return;
     const t = this.hover;
-    if (t && t.team !== this.team && !t.dead) { h.setOrder({ t: 'attack', target: t }); this.fx.marker(t.x, t.y, 0xff4040); }
-    else { const p = this.world.nav.nearestWalkable(this.mouse.gx, this.mouse.gy); h.setOrder({ t: 'move', x: p.x, y: p.y }); this.fx.marker(this.mouse.gx, this.mouse.gy, 0x60ff80); }
+    if (t && !t.dead && (t.team !== this.team || (this.settings.rightClickDeny && h.canDeny(t)))) { h.setOrder({ t: 'attack', target: t }, queued); this.fx.marker(t.x, t.y, t.team === this.team ? 0xffffff : 0xff4040); }
+    else { const p = this.world.nav.nearestWalkable(this.mouse.gx, this.mouse.gy); h.setOrder({ t: 'move', x: p.x, y: p.y }, queued); this.fx.marker(this.mouse.gx, this.mouse.gy, queued ? 0xffe070 : 0x60ff80); }
+  }
+  // minimap: with a point spell armed (teleport scroll) a click casts there; otherwise right-click moves
+  minimapClick(p, button, queued) {
+    const h = this.hero, T = this.targeting;
+    if (T && T.inst && T.inst.def.type === 'point' && button === 0) { this.targeting = null; const err = h.dead ? null : h.issueCast(T.inst, null, p, queued); if (err) this.error(err); return true; }
+    if (button === 2) { if (!h.dead) { h.setOrder({ t: 'move', x: p.x, y: p.y }, queued); this.fx.marker(p.x, p.y, 0x60ff80); } return true; }
+    return false;
   }
   moveTo(x, y) { if (!this.hero.dead) { this.hero.setOrder({ t: 'move', x, y }); } }
   updateMouse() {
@@ -105,7 +129,7 @@ export class Game {
 
   // ------------------------------------------------------------------ frame
   frame(dt) {
-    const w = this.world;
+    const w = this.world; this.hero.autoAttack = this.settings.autoAttack;
     if (!this.paused) {
       this.acc += Math.min(dt, 0.1) * this.speed; let n = 0;
       while (this.acc >= C.TICK && n < 8 * this.speed) { w.step(); this.acc -= C.TICK; n++; this.drain(); }
@@ -126,8 +150,8 @@ export class Game {
     const c = this.cam, k = this.keys, g = this.gfx, m = this.mouse; let dx = 0, dy = 0;
     if (k.ArrowLeft) dx--; if (k.ArrowRight) dx++; if (k.ArrowUp) dy--; if (k.ArrowDown) dy++;
     if (this.settings.edgePan && m.inside && !this.hud.blocking()) { const e = 10; if (m.x < e) dx--; else if (m.x > g.w - e) dx++; if (m.y < e) dy--; else if (m.y > g.h - e) dy++; }
-    if (dx || dy) { c.lock = false; const sp = c.dist * 95 * dt; c.x += dx * sp; c.y += dy * sp; }
-    if (c.lock || k.Space) { const h = this.hero, tx = h.px + (h.x - h.px) * 0.5, ty = h.py + (h.y - h.py) * 0.5 - 120, f = h.teleported >= this.world.tick - 2 ? 1 : Math.min(1, dt * 9); c.x += (tx - c.x) * f; c.y += (ty - c.y) * f; }
+    if (dx || dy) { c.lock = false; const sp = c.dist * 95 * dt * (this.settings.camSpeed || 1); c.x += dx * sp; c.y += dy * sp; }
+    if (c.lock || k[this.settings.keys.center]) { const h = this.hero, tx = h.px + (h.x - h.px) * 0.5, ty = h.py + (h.y - h.py) * 0.5 - 120, f = h.teleported >= this.world.tick - 2 ? 1 : Math.min(1, dt * 9); c.x += (tx - c.x) * f; c.y += (ty - c.y) * f; }
     c.x = Math.min(C.MAP - 300, Math.max(300, c.x)); c.y = Math.min(C.MAP - 100, Math.max(300, c.y));
     c.d = (c.d || c.dist) + (c.dist - (c.d || c.dist)) * Math.min(1, dt * 10);
     const tx = c.x * S, tz = c.y * S, th = Math.max(-0.2, this.map.heightAt(c.x, c.y)) + 0.6, cam = g.camera;
@@ -200,6 +224,9 @@ export class Game {
         case 'heal': if (seen && e.amount >= 5 && (u === me || u.isHero)) this.text(u.x, u.y, '+' + Math.round(e.amount), '#70ff90', 14); break;
         case 'gold': if (u === me) { this.text(e.x, e.y, '+' + e.amount, '#ffd84a', 16, 1.2); this.sfx.play('gold', 0.8); } break;
         case 'miss': if (seen) this.text(u.x, u.y, 'miss', '#cccccc', 12); break;
+        case 'deny': if (seen) this.text(u.x, u.y, '!', e.killer.team === this.team ? '#ffffff' : '#ff6a5a', 24, 1.0); break;
+        case 'deliver': if (u === me) { this.hud.msg('Courier delivered your items', '#ffd84a'); this.sfx.play('buy'); } break;
+        case 'glyph': this.sfx.play('level', 0.6); break;
         case 'hit': if (seen) { const v = this.views.get(u.id); if (v) this.fx.burst(v.wx, v.wy + v.height * 0.5, v.wz, e.src.def.projSpeed ? 0xffe0a0 : 0xffffff, 3, 2, 0.25, 0.22); this.sfx.play(e.src.def.projSpeed ? 'shot' : 'hit', this.vol(u.x, u.y) * (e.src === me || u === me ? 1 : 0.45)); } break;
         case 'cast': if (seen) { this.sfx.play('cast', this.vol(u.x, u.y) * (u === me ? 1 : 0.6)); if (u.isHero && !e.def.isItem) this.text(u.x, u.y, e.def.name, '#' + (e.def.color ?? 0xffffff).toString(16).padStart(6, '0'), 13, 1.1); } break;
         case 'levelup': if (seen) this.fx.levelUp(u.x, u.y); if (u === me) { this.sfx.play('level'); this.hud.msg(`Level ${u.level}!`, '#ffe070'); } break;
@@ -213,7 +240,7 @@ export class Game {
         case 'announce': this.hud.announce(e.text, e.kind, e.team); if (e.kind === 'win') this.sfx.play(e.team === this.team ? 'win' : 'lose'); break;
         case 'rune': if (u === me) this.hud.msg('Rune claimed!', '#9cf'); break;
         case 'runes': this.hud.msg('Runes have appeared in the river', '#9cf'); break;
-        case 'buy': if (u === me) this.sfx.play('buy'); break;
+        case 'buy': if (u === me) { this.sfx.play('buy'); if (e.stash) this.hud.msg(`${e.item.name} sent to your stash — the courier will bring it`, '#ffd84a'); } break;
       }
     }
     w.events.length = 0;

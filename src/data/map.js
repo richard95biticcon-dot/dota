@@ -88,6 +88,8 @@ function isForest(x, y) {
   const q = y >= x ? { x, y } : { x: M - x, y: M - y };
   return fbm(q.x / 1000, q.y / 1000, 11, 3) > 0.46;
 }
+// gameplay elevation: 0 = river bed, 1 = normal ground, 2 = base plateau. You cannot see uphill.
+export function elevAt(x, y) { return riverDist(x, y) < 430 ? 0 : baseDist(x, y) < 2150 ? 2 : 1; }
 // terrain height in metres (render units). Gameplay is 2D; this is visual only.
 export function heightAt(x, y) {
   const q = y >= x ? { x, y } : { x: M - x, y: M - y };
@@ -95,6 +97,7 @@ export function heightAt(x, y) {
   const wild = smooth(500, 1100, laneDist(x, y)) * smooth(2100, 2900, baseDist(x, y));
   h += (fbm(q.x / 1400, q.y / 1400, 3, 3) - 0.35) * 1.5 * wild;
   h += (noise2(q.x / 260, q.y / 260, 5) - 0.5) * 0.12;
+  h += 1.1 * (1 - smooth(1950, 2350, baseDist(x, y)));
   const out = Math.max(-x, -y, x - M, y - M, 0);
   const edge = Math.max(0, 300 - Math.min(x, y, M - x, M - y));
   h += smooth(0, 300, edge) * 1.2 + smooth(0, 1800, out) * (7 + 5 * noise2(x / 700, y / 700, 9));
@@ -122,6 +125,23 @@ export function buildMap(seed = 1337) {
     if (x < 130 || y < 130 || x > M - 130 || y > M - 130) continue;
     trees.push({ x: x + (rng() - 0.5) * 70, y: y + (rng() - 0.5) * 70, s: 0.8 + rng() * 0.6, v: rng(), rot: rng() * 6.28 });
   }
+  // sight blockers = trees only (structures never block vision)
+  const treeGrid = nav.grid.slice();
+  const los = (x0, y0, x1, y1) => {
+    const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy);
+    for (let t = 90; t < d - 70; t += 60) if (treeGrid[((((y0 + (dy * t) / d) / c) | 0) * n) + (((x0 + (dx * t) / d) / c) | 0)]) return false;
+    return true;
+  };
+  // distance a sight ray travels before trees or higher ground stop it
+  const visRay = (x, y, a, range, e0, fly) => {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    for (let d = 90; d < range; d += 60) {
+      const px = x + dx * d, py = y + dy * d;
+      if (px < 0 || py < 0 || px >= M || py >= M) return d;
+      if (!fly && (treeGrid[(((py / c) | 0) * n) + ((px / c) | 0)] || elevAt(px, py) > e0)) return Math.min(range, d + 110);
+    }
+    return range;
+  };
   const structures = [];
   for (const s of dawnStructs) structures.push({ ...s, team: 0 });
   // the rotation swaps the outer lanes geographically, so relabel them for Dusk
@@ -129,6 +149,6 @@ export function buildMap(seed = 1337) {
   for (const s of dawnStructs) structures.push({ ...R(s), team: 1, lane: swap[s.lane] || s.lane });
   return {
     size: M, nav, lanes: LANES, bases: BASE, fountains: FOUNTAIN, structures, camps: CAMPS, boss: BOSS, runeSpots: RUNE_SPOTS, trees, paths: PATHS,
-    heightAt, riverDist, laneDist, baseDist, pathDist, side,
+    heightAt, riverDist, laneDist, baseDist, pathDist, side, elevAt, los, visRay, treeGrid,
   };
 }

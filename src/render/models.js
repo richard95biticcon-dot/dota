@@ -162,6 +162,9 @@ function unitGeo(key, team) {
       m.glow(G.box(), 0xc040ff, 0.2, 2.38, 0, 0, 0, 0, 1.8, 0.03, 0.12); break;
     case 'skeleton': m.add(G.box(), 0xd8d4c0, 0, 0.3, 0.09, 0, 0, 0, 0.07, 0.6, 0.07).add(G.box(), 0xd8d4c0, 0, 0.3, -0.09, 0, 0, 0, 0.07, 0.6, 0.07).add(G.box(), 0xc8c4b0, 0, 0.85, 0, 0, 0, 0, 0.18, 0.5, 0.34).add(G.sph(), 0xe8e4d0, 0.02, 1.25, 0, 0, 0, 0, 0.28).add(G.box(), 0x8a9098, 0.4, 0.95, 0.26, 0, 0, 0.4, 0.75, 0.07, 0.03).glow(G.box(), 0x70ff70, 0.15, 1.27, 0, 0, 0, 0, 0.03, 0.05, 0.18).glow(G.box(), 0x70ff70, 0.1, 0.85, 0, 0, 0, 0, 0.02, 0.3, 0.1); break;
     case 'treant': m.add(G.cyl(0.2, 0.3, 6), 0x5a4028, 0, 0.6, 0, 0, 0, 0, 1, 1.2, 1).add(G.sph(), 0x4a9a30, 0, 1.4, 0, 0, 0, 0, 0.9, 0.7, 0.9).add(G.cyl(0.05, 0.07, 5), 0x5a4028, 0.1, 0.9, 0.35, 0.9, 0, 0, 1, 0.6, 1).add(G.cyl(0.05, 0.07, 5), 0x5a4028, 0.1, 0.9, -0.35, -0.9, 0, 0, 1, 0.6, 1).glow(G.box(), 0xa0ff60, 0.25, 0.95, 0.08, 0, 0, 0, 0.03, 0.05, 0.05).glow(G.box(), 0xa0ff60, 0.25, 0.95, -0.08, 0, 0, 0, 0.03, 0.05, 0.05); break;
+    case 'ward_obs': case 'ward_sentry': { const eye = key === 'ward_obs' ? 0xffe060 : 0x60c0ff; m.add(G.cyl(0.05, 0.08, 6), WOOD, 0, 0.45, 0, 0, 0, 0, 1, 0.9, 1).add(G.cyl(0.5, 0.5, 6), tc, 0, 0.72, 0, 0, 0, 0, 0.22, 0.06, 0.22).add(G.cone(4), WOOD, 0.12, 0.95, 0, 0, 0, -0.5, 0.1, 0.3, 0.1).add(G.cone(4), WOOD, -0.12, 0.95, 0, 0, 0, 0.5, 0.1, 0.3, 0.1).glow(G.gem(), eye, 0, 1.05, 0, 0, 0, 0, 0.22, 0.3, 0.22); break; }
+    case 'courier': m.add(G.sph(), 0xd8c8a8, 0, 0.3, 0, 0, 0, 0, 0.5, 0.4, 0.42).add(G.sph(), 0xe8d8b8, 0.26, 0.42, 0, 0, 0, 0, 0.28).add(G.cone(4), 0xe0a040, 0.44, 0.4, 0, 0, 0, -1.57, 0.08, 0.16, 0.08).add(G.box(), tc, -0.02, 0.2, 0, 0, 0, 0, 0.3, 0.2, 0.5).glow(G.box(), 0xffffff, 0.37, 0.48, 0.07, 0, 0, 0, 0.02, 0.03, 0.03).glow(G.box(), 0xffffff, 0.37, 0.48, -0.07, 0, 0, 0, 0.02, 0.03, 0.03);
+      for (const sd of [-1, 1]) m.add(G.box(), 0xf4ecd8, -0.05, 0.5, sd * 0.42, sd * 0.5, 0, 0, 0.34, 0.03, 0.6); break;
     case 'turret': m.add(G.cyl(0.3, 0.42, 8), 0x6a5a3a, 0, 0.25, 0, 0, 0, 0, 1, 0.5, 1).add(G.cyl(0.12, 0.12, 6), METAL, 0, 0.7, 0, 0, 0, 0, 1, 0.5, 1).add(G.box(), 0x9a6a2a, 0.05, 1.05, 0, 0, 0, 0, 0.5, 0.3, 0.36).add(G.cyl(0.06, 0.06, 6), 0x444, 0.45, 1.05, 0, 0, 0, Math.PI / 2, 1, 0.5, 1).glow(G.sph(), 0x60f0ff, 0.72, 1.05, 0, 0, 0, 0, 0.12).glow(G.cyl(0.5, 0.5, 8), 0x60f0ff, 0, 0.52, 0, 0, 0, 0, 0.7, 0.03, 0.7); break;
   }
   return (cache[k] = { geo: m.geo(), glow: m.glowGeo() });
@@ -173,7 +176,7 @@ export function buildSimple(u, gfx) {
   root.add(inner);
   const sc = (d.big ? 1.35 : 1) * (d.model === 'siege' ? 1.2 : d.model === 'melee' || d.model === 'ranged' || d.model === 'skeleton' ? 1.15 : 1) * (u.kind === 'summon' ? 0.85 + 0.15 * u.hpScale : 1);
   root.scale.setScalar(sc);
-  return { root, inner, simple: true, phase: Math.random() * 6, height: (d.model === 'boss' ? 3.6 : d.model === 'sentinel' ? 2.3 : 1.7) * sc };
+  return { root, inner, simple: true, phase: Math.random() * 6, height: (d.model === 'boss' ? 3.6 : d.model === 'sentinel' ? 2.3 : u.kind === 'ward' ? 1.25 : u.kind === 'courier' ? 0.8 : 1.7) * sc };
 }
 export function animateSimple(v, u, t, dt) {
   if (u.moving) v.phase += dt * 11;
@@ -182,6 +185,7 @@ export function animateSimple(v, u, t, dt) {
   v.inner.position.set(lunge, u.moving ? Math.abs(Math.sin(v.phase)) * 0.07 : 0, 0);
   v.inner.rotation.z = -tilt + (u.moving ? Math.sin(v.phase) * 0.04 : 0);
   if (u.def.model === 'shardling' || u.def.model === 'boss') v.inner.position.y += Math.sin(t * 2 + v.phase) * 0.06;
+  if (u.kind === 'courier') { v.inner.position.y = 1.7 + Math.sin(t * 5 + v.phase) * 0.12; v.inner.rotation.x = Math.sin(t * 9 + v.phase) * 0.12; }
 }
 
 // ------------------------------------------------------------------ structures
