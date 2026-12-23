@@ -259,8 +259,8 @@ export class World {
 
   // ------------------------------------------------------------ main step
   step() {
-    const dt = C.TICK; this.tick++; this.time += dt;
     if (this.over) return;
+    const dt = C.TICK; this.tick++; this.time += dt;
     this.isDay = Math.floor(this.time / C.DAY_LENGTH) % 2 === 0;
     for (const u of this.units) { u.px = u.x; u.py = u.y; }
     this.rebuildGrid();

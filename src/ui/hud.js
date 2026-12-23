@@ -234,7 +234,7 @@ export class Hud {
     // inspect
     const ins = $('#inspect'), u = g.inspect || (g.hover && g.hover !== me ? g.hover : null);
     if (u && !u.dead) { ins.classList.remove('hidden'); const us = u.stats; set(ins, 'html', `<b style="color:${u.team === TEAM.NEUTRAL ? '#e0c060' : TEAM_CSS[u.team]}">${u.def.name}${u.isHero ? ' · Lv ' + u.level : ''}</b><div>HP ${Math.ceil(u.hp)}/${f0(us.maxHp)}${us.maxMana ? ` · MP ${Math.floor(u.mana)}/${f0(us.maxMana)}` : ''}</div><div>⚔ ${f0(us.dmgMin)}–${f0(us.dmgMax)} · 🛡 ${f1(us.armor)} · ✨ ${Math.round(us.magicResist * 100)}%${us.ms ? ` · 👟 ${f0(us.ms)}` : ''}</div><div>BAT ${u.def.bat}s · range ${f0(us.range)}${u.flags.invuln ? ' · <i>invulnerable</i>' : ''}</div>${u.isHero ? `<div class="its">${u.items.filter(Boolean).map(i => i.item.icon).join(' ')}</div>` : ''}`); } else ins.classList.add('hidden');
-    if (w.over && !this.endShown && w.time - (this.overAt ??= w.time) > 3) { this.endShown = true; this.showEnd(); }
+    if (w.over && !this.endShown && (this.overAt = (this.overAt || 0) + 0.1) > 3) { this.endShown = true; this.showEnd(); }
   }
   drawOverlay() {
     const g = this.g, w = g.world, c = this.octx, d = this.dpr, me = g.hero;

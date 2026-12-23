@@ -38,7 +38,7 @@ export const C = {
   SHOP_RANGE: 1500,             // distance from own fountain within which purchases are allowed
   MAX_LEVEL: 25,
   // XP required to go from level L to L+1 (index L-1)
-  XP_TABLE: Array.from({ length: 24 }, (_, i) => 160 + 70 * i + Math.floor(i * i * 2.5)),
+  XP_TABLE: Array.from({ length: 24 }, (_, i) => 140 + 55 * i + 2 * i * i),
   RESPAWN_BASE: 5, RESPAWN_PER_LEVEL: 2.3,
 
   // --- waves / world --------------------------------------------------------
