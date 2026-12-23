@@ -124,7 +124,9 @@ export function buildMap(seed = 1337) {
   }
   const structures = [];
   for (const s of dawnStructs) structures.push({ ...s, team: 0 });
-  for (const s of dawnStructs) structures.push({ ...R(s), team: 1 });
+  // the rotation swaps the outer lanes geographically, so relabel them for Dusk
+  const swap = { top: 'bot', bot: 'top' };
+  for (const s of dawnStructs) structures.push({ ...R(s), team: 1, lane: swap[s.lane] || s.lane });
   return {
     size: M, nav, lanes: LANES, bases: BASE, fountains: FOUNTAIN, structures, camps: CAMPS, boss: BOSS, runeSpots: RUNE_SPOTS, trees, paths: PATHS,
     heightAt, riverDist, laneDist, baseDist, pathDist, side,
